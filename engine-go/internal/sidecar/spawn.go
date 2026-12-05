@@ -44,10 +44,10 @@ func SpawnSidecar(cmd *string) (*SidecarClient, *Child, error) {
 // command is given, in order:
 //
 //  1. $PDS_SIDECAR_DIR
-//  2. <exe dir>/sidecar, then <exe dir>/../sidecar (flat layouts)
-//  3. <exe dir>/../share/proton-drive-sync/sidecar (system installs:
-//     packaging/linux/install.sh puts binaries in $PREFIX/bin and the
-//     sidecar in $PREFIX/share/proton-drive-sync/sidecar)
+//  2. <exe dir>/sidecar, then <exe dir>/../sidecar (flat layouts; the current
+//     release tarball and Nix package keep the sidecar beside the engine at
+//     <exe dir>/sidecar under <prefix>/lib/proton-drive-sync)
+//  3. <exe dir>/../share/proton-drive-sync/sidecar (legacy share-tree installs)
 //  4. $XDG_DATA_HOME/proton-drive-sync/sidecar (user-local data dir)
 //  5. ./sidecar (development: running from the repository root)
 //

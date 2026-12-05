@@ -123,14 +123,30 @@ type Status struct {
 	SidecarUnavailable bool
 }
 
+// ErroredUpload is one terminally-errored upload shown in the Inbox.
+type ErroredUpload struct {
+	Path  string
+	Error string
+}
+
+// Inbox is the DB-backed conflict/errored-upload surface (SPEC Inbox).
+// Conflicts come from parked remote-conflict rows; Errored from uploads with
+// recorded last_error. Activity keep-both entries are not mixed in.
+type Inbox struct {
+	Conflicts []string
+	Errored   []ErroredUpload
+}
+
 // Command is a control command (CLI socket / UI).
 type Command struct {
-	Kind string // "pause" | "resume" | "shutdown" | "status" | "set-eviction-cap" | "pin" | "unpin" | "store"
+	Kind string // "pause" | "resume" | "shutdown" | "status" | "inbox" | "set-eviction-cap" | "pin" | "unpin" | "store"
 	Cap  *uint64
 	// Rel is the root-relative path for "pin"/"unpin".
 	Rel string
 	// StatusReply receives the status snapshot (Kind == "status").
 	StatusReply chan<- Status
+	// InboxReply receives the DB-backed inbox (Kind == "inbox").
+	InboxReply chan<- Inbox
 	// Reply receives an error (or nil) for set-eviction-cap/pin/unpin.
 	Reply chan<- error
 }
@@ -295,6 +311,18 @@ func (h *Handle) Status() (Status, error) {
 		return s, nil
 	case <-time.After(10 * time.Second):
 		return Status{}, errors.New("engine not answering")
+	}
+}
+
+// Inbox queries the DB-backed conflict/errored-upload lists.
+func (h *Handle) Inbox() (Inbox, error) {
+	reply := make(chan Inbox, 1)
+	h.cmdCh <- Command{Kind: "inbox", InboxReply: reply}
+	select {
+	case in := <-reply:
+		return in, nil
+	case <-time.After(10 * time.Second):
+		return Inbox{}, errors.New("engine not answering")
 	}
 }
 
@@ -829,6 +857,22 @@ func (e *Engine) handleCommand(cmd Command) error {
 		}
 		if cmd.StatusReply != nil {
 			cmd.StatusReply <- st
+		}
+	case "inbox":
+		conflicts, err := e.db.RemoteConflictedPaths()
+		if err != nil {
+			conflicts = nil
+		}
+		erroredRows, err := e.db.ErroredUploads()
+		if err != nil {
+			erroredRows = nil
+		}
+		errored := make([]ErroredUpload, 0, len(erroredRows))
+		for _, row := range erroredRows {
+			errored = append(errored, ErroredUpload{Path: row.LocalPath, Error: row.Error})
+		}
+		if cmd.InboxReply != nil {
+			cmd.InboxReply <- Inbox{Conflicts: conflicts, Errored: errored}
 		}
 	case "set-eviction-cap":
 		e.evictionCap = cmd.Cap

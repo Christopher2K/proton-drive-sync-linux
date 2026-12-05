@@ -6,13 +6,14 @@ A **Linux** desktop app that syncs Proton Drive into a local folder. **Read `SPE
 
 ## Tech stack
 
-- **Host UI shell:** MyGo (Go) — `mygo-shell/` is the production Linux dashboard (Overview/Activity/Conflicts/Settings, tray, autostart, single instance)
-- **Sync engine:** Go — `engine-go/` (`pds-engine-go`) runs the sync engine (SQLite state, watcher, queues, FUSE VFS) and exposes a JSON-line Unix socket so the MyGo shell can control it
+- **Host UI shell:** NSH 0.7.2 — `app/` is the production TSX desktop shell (Overview/Activity/Conflicts/Settings, login, tray, autostart, single instance)
+- **Native bridge:** Rust — `ext/pds-native/` (NSH native adapter: engine supervision, Unix-socket transport, typed commands/events, first-launch flags, XDG compatibility, FUSE-aware folder opening)
+- **Sync engine:** Go — `engine-go/` (`pds-engine-go`) runs the sync engine (SQLite state, watcher, queues, FUSE VFS) and exposes a JSON-line Unix socket. It owns the Node sidecar
 - **Drive SDK sidecar:** Node.js + official [`ProtonDriveApps/sdk`](https://github.com/ProtonDriveApps/sdk) (TypeScript client module), spawned as a child process, JSON-RPC over stdio
 - **VFS:** FUSE via `go-fuse` (`engine-go/internal/vfs/`)
 - **State:** SQLite
 
-The Rust workspace (`crates/` + `Cargo.toml`) was removed after the Go port reached parity (Phase 2, done 2026-11-08) — nothing in the tree references it anymore. Its concepts survive only as history in the milestone log below.
+`mygo-shell/` remains in the tree as the **one-release rollback shell**; it is no longer the production UI. The old Rust sync-engine workspace (`crates/` + the root `Cargo.toml`) was removed after the Go port reached parity (Phase 2, done 2026-11-08). The small `ext/pds-native/` Rust crate is the NSH bridge, not a sync engine — do not put sync, SQLite, FUSE, or sidecar-ownership logic there.
 
 ## Hard rules (non-negotiable)
 
@@ -38,49 +39,58 @@ The Rust workspace (`crates/` + `Cargo.toml`) was removed after the Go port reac
 - [x] M5 — Background service, login start, tray: **done 2026-10-31**
 - [x] MyGo migration Option B: **done 2026-11-05** — `crates/engine-headless/` is promoted to the production background sync service; `mygo-shell/` is a full MyGo-native UI replacement that replicates the GPUI Overview/Activity/Conflicts/Settings surface, tray, XDG autostart, single-instance lock, and `--minimized` start. The engine process loops across sign-out and sync-mode switches instead of exiting. The existing GPUI app, CLI, FUSE, and sidecar are untouched. See `docs/research/mygo-migration-poc.md`.
 - [x] MyGo migration Phase 2 (engine → Go): **done 2026-11-08** — plan in `docs/research/go-engine-migration.md`; FUSE-on-Go validated with a real kernel mount (go-fuse v2.12.1); `engine-go/` speaks the socket protocol (`pds-engine-go` binary) and the Go engine has reached parity with the Rust one. The Rust workspace (`crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`) has been **removed**: the tree is the Go engine + MyGo shell + Node sidecar, and `devenv test` (Go engine + sidecar) is green with zero cargo references left (the handful of remaining mentions are historical milestone notes below).
+- [x] NSH shell migration: **implemented and packaged 2026-12-05** — `app/` (NSH 0.7.2 TSX) replaces the MyGo dashboard; `ext/pds-native/` is the thin, generation-checked Rust bridge to the unchanged Go engine and Node sidecar. The protocol gained additive `Hello`/`Snapshot` (authoritative auth/status/inbox/lifecycle, instance/sequence fencing) while legacy MyGo updates stay compatible. Packaging uses the Nix release-artifact model (pinned NSH tarball + `PDS_ARTIFACT` local override), Ubuntu 24.04 GTK4/WebKitGTK 6.0 staging, and a self-contained `/usr/lib/proton-drive-sync` tree. Real packaged Login/Overview smoke passed. At the migration gate the shell had 108 app tests; the current tree runs 168 passing + 1 skipped, alongside 60 passing native tests (1 ignored real-engine smoke). MyGo remains only the one-release rollback. See `docs/research/nsh-migration.md`.
+- [ ] NSH release acceptance still pending — publish and pin the amd64 NSH artifact hash in `nix/release.nix`, then smoke the packaged app on a clean Ubuntu 24.04 x86_64 machine without a repository checkout. Do not describe the NSH release as production-ready before this passes.
 
-## Linux development (OrbStack VM)
+## Linux development
 
-The host Mac is not a build target anymore — the MyGo shell and Go engine target Linux only. Build and test inside the Ubuntu 24.04 arm64 VM:
+The host Mac is not a build target — the NSH shell, native bridge, Go engine, and Node sidecar target **Linux only**. CI and release builds use **Ubuntu 24.04**, because NSH needs GTK4 and WebKitGTK 6.0 (newer than Ubuntu 22.04's GTK 4.6). Build and test inside the pinned devenv on Linux x86_64:
 
 ```sh
 ssh pds-linux@orb
 cd /Users/christopher/Developer/proton-drive-sync   # repo is shared into the VM
-devenv shell                                      # same env as CI (devenv.nix/lock)
+devenv shell                                      # NSH 0.7.2, Bun, Rust, Go, Node 22, GTK4/WebKitGTK6
+bun install --frozen-lockfile
+nsh check
+nsh test
+(cd ext/pds-native && cargo fmt --check && cargo test --all-targets)
 (cd engine-go && go vet ./... && go test ./... -short)
-(cd mygo-shell && go vet ./... && go test ./...)
+(cd sidecar && npm ci --no-audit --no-fund && npm run typecheck && npm test)
 ```
 
-Note: the MyGo shell module needs Go ≥ 1.27.3 (its `go.mod` declares it, via the `mygo` dependency), while devenv ships Go 1.26.10 — so `go build/test` in `mygo-shell/` currently pulls the 1.27.3 toolchain via GOTOOLCHAIN (needs network on first run). engine-go declares go 1.26.0 and builds with the local toolchain (`GOTOOLCHAIN=local`). Bump `devenv.nix` to `go_1_27` (1.27.3 is in the pinned nixpkgs) to drop the download entirely.
+`devenv test` runs the same legs (Go engine `-short`, sidecar typecheck/tests, `nsh check`, `nsh test`, native `cargo fmt --check` + `cargo check --all-targets`) in the pinned environment; install Nix/devenv once, then it matches CI. Kernel-FUSE tests need the host's setuid `fusermount3` (`fuse3`), which Nix cannot provide.
 
-The MyGo shell dlopens `libglib-2.0.so.0` directly, so `glib` must be listed explicitly in the Nix package's `runtimeLibs` and in the development environments. GTK's transitive dependency on GLib does not put it on `LD_LIBRARY_PATH`; omitting it makes the installed app exit before creating a window. Tray creation additionally dlopens `libayatana-appindicator3.so.1`; keep `libayatana-appindicator` in those same runtime library sets or `mygo.NewTray` returns `ErrUnsupported` and the app runs without an icon.
+The NSH runner links GTK4 and loads WebKitGTK 6.0 and the tray library at runtime. Keep `gtk4`, `webkitgtk_6_0`, `glib`, `gdk-pixbuf`, `gsettings-desktop-schemas`, `libayatana-appindicator`, and the rest of `runtimeLibs` explicit in `nix/package.nix`, `nix/devshell.nix`, and `devenv.nix`; missing runtime libs fail before a window is created. Node.js >= 20 is a runtime requirement for the sidecar (devenv pins Node 22).
 
-`devenv test` runs the Go engine tests + sidecar typecheck/tests in the pinned environment; install Nix/devenv in the VM once, then it matches
-CI exactly. (MyGo shell tests are run separately, as above — the shell is not part of `devenv test`.)
+Build and run:
+
+```sh
+(cd engine-go && go build -o pds-engine-go ./cmd/pds-engine-go)
+nsh run .                                         # hot-reload dev host
+nsh package --target linux -o .nsh/out .          # self-contained app tree
+sudo packaging/linux/install.sh                   # or PREFIX=$HOME/.local …
+```
+
+`nsh run .` discovers `engine-go/pds-engine-go` from the repository tree; the engine finds the repository `sidecar/` through its discovery paths. For a packaged tree, the launcher sets `PDS_ENGINE_BIN`/`PDS_SIDECAR_DIR` to the siblings. `PDS_ARTIFACT` builds the Nix package from an unpublished local artifact (see `nix/release.nix`).
 
 Notes:
 
-- The repo sits on a virtiofs share in the VM: **inotify events are unreliable there**, so the fsnotify-based engine tests can flake under load (`go test ./...` in `engine-go/`). They pass on VM-native disk (copy the tree to `~/pds-src`) and on macOS.
-- GUI smoke test without a desktop: run the shell under a headless Wayland compositor and screenshot it with grim:
-  ```sh
-  mkdir -p /tmp/xdg && chmod 700 /tmp/xdg
-  WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-    XDG_RUNTIME_DIR=/tmp/xdg sway -c /dev/null &
-  (cd mygo-shell && go build -o proton-drive-sync .)   # Go >= 1.27.3 toolchain via GOTOOLCHAIN
-  (cd engine-go && go build -o pds-engine-go ./cmd/pds-engine-go)
-  WAYLAND_DISPLAY=wayland-1 PDS_SYNC_ROOT=/tmp/root mygo-shell/proton-drive-sync &
-  sleep 15 && WAYLAND_DISPLAY=wayland-1 grim shot.png
-  ```
-  Rendering works with Mesa lavapipe (`VK_ICD_FILENAMES` unset — pointing it at a wrong filename *disables* software Vulkan).
+- The repo may sit on a virtiofs share in the VM: **inotify events are unreliable there**, so the fsnotify-based engine tests can flake under load (`go test ./...` in `engine-go/`). They pass on VM-native disk (copy the tree to `~/pds-src`).
+- The NSH shell is a GTK4/WebKitGTK app, not a Go/MyGo frame. The old `ui.NewTester` screenshot workflow belongs to the MyGo rollback shell and must not be used for current docs; capture packaged runtime screenshots instead (see `docs/screenshots/README.md`).
+- MyGo remains only as the one-release rollback. Do not add new features or tests to `mygo-shell/`; if it must be run, follow its own module/toolchain requirements without changing the shared NSH dev environment for it.
 
-## Engine timing gotchas (learned in M4)
+## Engine timing gotchas (learned in the Rust era, M4; invariants carry into Go)
+
+These notes pre-date the Go port. The same watcher/delete/guard timing invariants live in `engine-go/` and its tests; trust the Go code, not the old Rust type names.
 
 - **Tests must synchronize on the watcher, not initial sync.** A fixture that returns when initial-sync materializes files can beat the watcher attach (step 3 of `run()`); any file written immediately after is invisible to inotify. That was the "rotating flake" hitting a different engine test each run under VM load. Fix: `EngineHandle::wait_for_watcher` (Arc<AtomicBool> flipped right after `start_watcher`).
 - **`apply_remote_delete` cannot trust `sync_state`** — a local write inside the 500 ms debounce window leaves the row `Synced` while the disk content is already new. Hash before deleting (same discipline as `apply_node_upsert`). Found by the soak battery.
 - **Attempt counting races failure bookkeeping**: `upload_attempts` increments when the transfer STARTS; the backoff is scheduled when the `transfer.error` is processed. Tests that act between the two (e.g. resume clearing backoffs) must wait for the row to come back Dirty first.
 - **Mass-delete guard tests must let the deletes land first.** The watcher's ~500 ms debounce can split a burst of removals into several batches under CI load; a guard-paused engine keeps recording tombstones but drains nothing, so a resume issued after the first batch approves only part of the set and the late ones legitimately re-trip the guard. Synchronize on "every delete accounted for" (`wait_for_deletes_accounted`: pending tombstones + trashed == total) before resuming — CI flake, 2026-10-31.
 
-## fuser / FUSE gotchas (learned in M3.1)
+## Historical Rust-era fuser / FUSE gotchas (M3.1; workspace removed 2026-11-08)
+
+Kept as history only. Current FUSE code is Go/go-fuse under `engine-go/internal/vfs/`; do not reintroduce `fuser`, `crates/`, or Rust VFS code.
 
 - **A `Filesystem` method that never replies wedges the kernel caller** (not just that request): `read_dir` hangs with no error, no panic. Every path must consume `reply` exactly once.
 - **A reply with the wrong data can fail silently at the mount level.** The M3.1 bug: `Tree::node("")` returned `None` for the root (`""` is not in `by_path`), so root `getattr` answered ENOENT; the kernel then failed *all* `read_dir` on the mountpoint with ENOENT while `mount | grep` still showed the fs present and `init`/`getattr` logs looked healthy. Test the root-inode path explicitly.
@@ -88,7 +98,7 @@ Notes:
 - `editions = 2024`: `gen` is a reserved keyword — don't name struct fields or locals `gen`.
 - Panic in a fuser session thread is swallowed (session thread dies, callers get ENOENT/EIO). Wrap suspect methods with `std::panic::catch_unwind` + `eprintln` when debugging; a custom panic hook also works.
 
-## fuser / FUSE gotchas (learned in M3.2)
+## Historical Rust-era FUSE gotchas (M3.2)
 
 - **Inodes the kernel holds must keep resolving.** After `create` replies with an overlay inode, the kernel caches that dentry (attr TTL). If the engine's snapshot then covers the path and the overlay drops its inode mapping, a later `open(overlay_ino)` fails ENOENT. Fix: overlay keeps a `ino → rel` alias (`retire`, not `remove`) so cached dentries resolve; only unlink drops the alias.
 - **`write` trait signature (fuser 0.18)** takes 10 params: `_req, ino, fh, offset, data, WriteFlags, OpenFlags, Option<LockOwner>, reply` — easy to under-declare; the compiler error names the trait signature.
@@ -97,7 +107,7 @@ Notes:
 - **No `FUSE_ATOMIC_O_TRUNC` (M3.3).** fuser's `INIT_FLAGS` is just `ASYNC_READ | BIG_WRITES`, so `open(O_TRUNC)` never truncates atomically — the kernel follows up with a separate `setattr(size, fh)` *after* `open`. Truncate handling must therefore cover `setattr` with a passed fh, and defer the upload to `release` or `open(O_TRUNC)`→write→close double-uploads (an empty intermediate revision first).
 - **Mock default tree (M3.3 E2E).** `MockSidecar::new()` already seeds `hello.txt`; `remote_create_file("root", "hello.txt", …)` in a test creates a DUPLICATE node, and `find_uid` may resolve to the one the engine never touched. Check `child_names` for surprises before asserting on `file_content`.
 
-## fuser / FUSE gotchas (learned in M3.4 app wiring)
+## Historical Rust-era FUSE gotchas (M3.4 app wiring)
 
 - **`listxattr` must choose the reply form from `size`.** `ReplyXattr::size`
   is only valid for the size query (`size == 0`). Answering a request that
@@ -132,35 +142,56 @@ Notes:
 
 ```
 proton-drive-sync/
-├── SPEC.md            # Product spec — source of truth
-├── AGENT.md           # This file
-├── mygo-shell/        # MyGo-native production UI shell (Go 1.27+ toolchain, see above)
-├── engine-go/         # Go sync engine (pds-engine-go; SQLite, FUSE VFS via go-fuse)
-├── sidecar/           # Node.js + official Proton Drive SDK
-└── packaging/linux/   # .desktop entry, icon, install script
+├── SPEC.md                 # Product spec — source of truth
+├── AGENT.md                # This file
+├── nsh.json / nsh.lock     # NSH 0.7.2 manifest, window/app metadata, pinned local deps
+├── app/                    # Production TSX UI (NSH 0.7.2)
+├── ext/pds-native/         # Thin Rust native bridge (engine host, socket, XDG, autostart)
+├── engine-go/              # Go sync engine (pds-engine-go; SQLite, FUSE VFS via go-fuse)
+├── sidecar/                # Node.js + official Proton Drive SDK
+├── nix/                    # Flake package/devshell, NSH pin, release-artifact pins
+├── packaging/linux/        # Launcher, staging, install script, desktop/appstream/icon
+├── mygo-shell/             # Frozen one-release rollback shell (do not extend)
+└── docs/                   # Research, screenshots, runbooks
 ```
 
-(The pre-Go-port Rust workspace `crates/` was removed in Phase 2, 2026-11-08.)
+The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08). The remaining Rust is `ext/pds-native/`, the NSH bridge.
 
 ## Conventions
 
 - Dev environment: `devenv.nix` (pinned by `devenv.lock`) is the source of truth for
   toolchains and native deps; CI runs `devenv test`. Add new libraries there, not as
-  ad-hoc apt/brew installs.
-- Go: `go vet ./...` clean, `gofmt`-clean (both `engine-go/` and `mygo-shell/`).
+  ad-hoc apt/brew installs. NSH is pinned in `nix/nsh.nix`, `nsh.json`, and the
+  workflow env — `scripts/check-versions.sh` checks the pin.
+- Shell: `nsh check` and `nsh test` clean; Biome is available for formatting/linting
+  (`bun run lint`). Only `app/native.ts` may import `pds-native`.
+- Native bridge: `cargo fmt --check` and `cargo check --all-targets` (or
+  `cargo test --all-targets`) clean; keep sync/auth/FUSE/sidecar ownership in Go.
+- Go: `go vet ./...` clean, `gofmt`-clean (`engine-go/`; `mygo-shell/` is frozen).
 - Sidecar: TypeScript, strict mode, ESM. SDK version pinned exactly in `package.json`.
 - Commit messages: conventional commits (`feat:`, `fix:`, `chore:` …) — they
   drive the changelog (`cliff.toml`), so keep scopes meaningful.
 - Releases: single product version (`version` in `sidecar/package.json`);
-  `scripts/release.sh` mirrors it to the sidecar `APP_VERSION` and the Nix
-  derivations. Cut releases only via `scripts/release.sh <major|minor|patch>`
-  — it bumps every version site, regenerates `CHANGELOG.md` (git-cliff), and
-  opens a `release/vX.Y.Z` PR. `main` is protected: merge it by PR, never push
-  the bump directly. After the merge, `.github/workflows/tag-release.yml` reads
-  the new version, tags `vX.Y.Z` and dispatches `.github/workflows/release.yml`
-  (tarball + deb + rpm); tags pushed by CI do not fire `push: tags`, hence the
-  explicit dispatch. `scripts/check-versions.sh` runs in CI to catch drift.
-  `actionlint` + `shellcheck` are in the devenv — run them after touching
-  workflows or release scripts. Release smoke checks must test each binary with
-  its own `test -x`; passing both paths to one `test -x` is invalid.
+  `scripts/release.sh` mirrors it to the sidecar `APP_VERSION`, MyGo rollback,
+  Nix derivations, `nsh.json`/`nsh.lock`, and `ext/pds-native`. Cut releases
+  only via `scripts/release.sh <major|minor|patch>` — it bumps every version
+  site, regenerates `CHANGELOG.md` (git-cliff), and opens a `release/vX.Y.Z` PR.
+  `main` is protected: merge it by PR, never push the bump directly. After the
+  merge, `.github/workflows/tag-release.yml` reads the new version, tags
+  `vX.Y.Z`, and dispatches `.github/workflows/release.yml` (Ubuntu 24.04,
+  amd64, tarball + deb + rpm); tags pushed by CI do not fire
+  `push: tags`, hence the explicit dispatch. `scripts/check-versions.sh` runs
+  in CI to catch drift. `actionlint` + `shellcheck` are in the devenv — run
+  them after touching workflows or release scripts. Release smoke checks must
+  test each binary with its own `test -x`; passing both paths to one `test -x`
+  is invalid.
+- Packaging is the **Nix release-artifact model**: `nix/package.nix` installs
+  the pinned NSH tarball (runner + `nsh/`) and adds the Nix-built Go engine and
+  sidecar; `nix/release.nix` holds the URLs/hashes, and `PDS_ARTIFACT` overrides
+  them for local builds. The release tree is self-contained under
+  `/usr/lib/proton-drive-sync` with a `bin/proton-drive-sync` launcher; autostart
+  points at that launcher via `PDS_AUTOSTART_EXE`.
+- NSH release acceptance is not finished until the published amd64 artifact hash
+  is pinned and the packaged app passes a clean-machine smoke run. Do not claim
+  production readiness before then.
 - When a milestone is completed, check it off above and note any spec deviations in `SPEC.md` §9.

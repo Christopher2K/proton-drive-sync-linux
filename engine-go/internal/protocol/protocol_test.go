@@ -108,4 +108,77 @@ func TestCacheCapNullVsAbsent(t *testing.T) {
 	}
 }
 
+func TestDecodeHelloCommand(t *testing.T) {
+	var got Command
+	if err := json.Unmarshal([]byte(`{"cmd":"Hello","protocol":1}`), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Cmd != CmdHello || got.Protocol != ProtocolVersion {
+		t.Fatalf("Hello command = %+v, want cmd %q protocol %d", got, CmdHello, ProtocolVersion)
+	}
+}
+
+// Snapshot is the additive protocol-1 contract. Byte/count/sequence values are
+// decimal strings and cache_cap null means unlimited.
+func TestSnapshotGolden(t *testing.T) {
+	snap := Update{
+		Update:   UpdSnapshot,
+		Protocol: ProtocolVersion,
+		Instance: "engine-instance-id",
+		Seq:      "812",
+		Phase:    PhaseRunning,
+		Auth: &AuthSnapshot{
+			State: AuthStateSignedIn,
+			Email: strPtr("a@b.c"),
+		},
+		StatusSnapshot: &StatusSnapshot{
+			State:            "running",
+			Mode:             ModePlaceholders,
+			CacheUsed:        "10737418240",
+			SyncedNodes:      "3",
+			QueuedTombstones: "0",
+			NeedsSignIn:      false,
+			CacheCap:         nil,
+			DirtyNodes:       "0",
+			ErroredNodes:     "1",
+			ConflictedNodes:  "2",
+		},
+		InboxSnapshot: &InboxSnapshot{
+			Conflicts: []string{},
+			Errored:   []ErroredItem{},
+		},
+		Lifecycle: &LifecycleSnapshot{EngineStarted: true},
+	}
+	got, err := MarshalUpdate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"update":"Snapshot","protocol":1,"instance":"engine-instance-id","seq":"812","phase":"running","auth":{"state":"signed_in","email":"a@b.c","login_url":null,"user_code":null,"error":null},"status":{"state":"running","mode":"placeholders","cache_cap":null,"cache_used":"10737418240","synced_nodes":"3","dirty_nodes":"0","queued_tombstones":"0","errored_nodes":"1","conflicted_nodes":"2","needs_sign_in":false,"sidecar_unavailable":false},"inbox":{"conflicts":[],"errored":[]},"lifecycle":{"engine_started":true,"layout_migrated":false,"mount_error":null,"fatal":null}}`
+	if string(got) != want {
+		t.Errorf("Snapshot golden:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestSnapshotCacheCapIsDecimalStringOrNull(t *testing.T) {
+	cap := "18446744073709551615"
+	snap := Update{Update: UpdSnapshot, StatusSnapshot: &StatusSnapshot{CacheCap: &cap}}
+	b, err := MarshalUpdate(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Status struct {
+			CacheCap *string `json:"cache_cap"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Status.CacheCap == nil || *decoded.Status.CacheCap != cap {
+		t.Fatalf("cache_cap = %v, want %q", decoded.Status.CacheCap, cap)
+	}
+}
+
+func strPtr(v string) *string { return &v }
+
 func u64ptr(v uint64) *uint64 { return &v }

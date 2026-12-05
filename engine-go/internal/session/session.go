@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,18 +66,27 @@ type Session struct {
 	// backend failure (for example, stale-mount preflight) but before exit.
 	lastFailure *protocol.Update
 
+	// Snapshot cache (guarded by mu). Every broadcast update advances seq and
+	// is folded into snapshot; Hello answers from this cache. Updates also
+	// carry instance+seq so snapshot clients can detect a dropped line.
+	instance string
+	seq      uint64
+	snapshot protocol.Update
+
 	log *log.Logger
 }
 
 // New creates a Session.
 func New(cfg Config, backend EngineBackend) *Session {
 	return &Session{
-		cfg:     cfg,
-		backend: backend,
-		clients: make(map[net.Conn]chan protocol.Update),
-		updates: make(chan protocol.Update, 256),
-		joined:  make(chan struct{}),
-		log:     log.New(os.Stderr, "pds-engine-go: ", log.LstdFlags|log.Ltime),
+		cfg:      cfg,
+		backend:  backend,
+		clients:  make(map[net.Conn]chan protocol.Update),
+		updates:  make(chan protocol.Update, 256),
+		joined:   make(chan struct{}),
+		instance: newInstanceID(),
+		snapshot: newSnapshotState(),
+		log:      log.New(os.Stderr, "pds-engine-go: ", log.LstdFlags|log.Ltime),
 	}
 }
 
@@ -175,6 +185,10 @@ func (s *Session) Run(ctx context.Context) error {
 func (s *Session) broadcast(u protocol.Update) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.seq++
+	u.Instance = s.instance
+	u.Seq = strconv.FormatUint(s.seq, 10)
+	s.applyUpdateLocked(u)
 	switch u.Update {
 	case protocol.UpdFailed:
 		copy := u
@@ -185,7 +199,8 @@ func (s *Session) broadcast(u protocol.Update) {
 	for conn, ch := range s.clients {
 		select {
 		case ch <- u:
-		default: // slow client: drop rather than block the engine
+		default: // slow client: drop rather than block the engine; the
+			// resulting seq gap makes a snapshot-capable client re-Hello.
 			s.log.Printf("dropping update for slow client %v", conn.RemoteAddr())
 		}
 	}
@@ -249,6 +264,11 @@ func (s *Session) serveClient(ctx context.Context, conn net.Conn) {
 		if cmd.Cmd == "" {
 			continue
 		}
+		if cmd.Cmd == protocol.CmdHello {
+			// Hello is per-client: the Snapshot must not be broadcast.
+			s.sendSnapshot(out)
+			continue
+		}
 		if s.handleCommand(ctx, cmd) {
 			shutdownSeen = true
 			break
@@ -295,11 +315,12 @@ func (s *Session) handleCommand(ctx context.Context, cmd protocol.Command) bool 
 	return false
 }
 
-// Emit sends an update to all connected clients (used by the backend).
+// Emit sends an update to all connected clients (used by the backend). Applying
+// backpressure is safer than dropping before sequence assignment, which neither
+// a client nor the Snapshot cache could detect.
 func (s *Session) Emit(u protocol.Update) {
 	select {
 	case s.updates <- u:
-	default:
-		s.log.Print("update channel full; dropping update")
+	case <-s.joined:
 	}
 }

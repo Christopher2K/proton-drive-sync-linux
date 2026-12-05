@@ -389,6 +389,7 @@ func (b *Backend) runSession() loopExit {
 	}()
 	go b.pumpActivity(handle, sessionDone)
 	go b.pumpStatus(handle, sessionDone)
+	go b.pumpInbox(handle, sessionDone)
 
 	err = <-engineErr
 	if err != nil && b.currentExit() == exitNone {
@@ -493,7 +494,31 @@ type statusHandle interface {
 }
 
 func (b *Backend) pumpStatus(handle statusHandle, done <-chan struct{}) {
+	// Emit immediately so a client connecting right after EngineStarted gets
+	// a populated snapshot instead of waiting for the first tick.
+	b.emitStatus(handle)
 	b.pumpStatusEvery(handle, done, 2*time.Second)
+}
+
+func (b *Backend) emitStatus(handle statusHandle) {
+	st, err := handle.Status()
+	if err != nil {
+		return
+	}
+	b.updating(protocol.Update{
+		Update:             protocol.UpdStatus,
+		State:              string(st.State),
+		SyncedNodes:        st.SyncedNodes,
+		DirtyNodes:         st.DirtyNodes,
+		QueuedTombstones:   st.QueuedTombstones,
+		ErroredNodes:       st.ErroredNodes,
+		ConflictedNodes:    st.ConflictedNodes,
+		Mode:               st.Mode.AsMetaValue(),
+		CacheCap:           st.CacheCap,
+		CacheUsed:          st.CacheUsed,
+		NeedsSignIn:        st.NeedsSignIn,
+		SidecarUnavailable: st.SidecarUnavailable,
+	})
 }
 
 func (b *Backend) pumpStatusEvery(handle statusHandle, done <-chan struct{}, interval time.Duration) {
@@ -502,31 +527,80 @@ func (b *Backend) pumpStatusEvery(handle statusHandle, done <-chan struct{}, int
 	for {
 		select {
 		case <-ticker.C:
-			st, err := handle.Status()
-			if err != nil {
-				// Initial sync and large transfers can occupy the engine loop
-				// longer than Status's timeout. Keep polling: a busy engine is
-				// still running and later snapshots must reach the UI.
-				continue
-			}
-			b.updating(protocol.Update{
-				Update:             protocol.UpdStatus,
-				State:              string(st.State),
-				SyncedNodes:        st.SyncedNodes,
-				DirtyNodes:         st.DirtyNodes,
-				QueuedTombstones:   st.QueuedTombstones,
-				ErroredNodes:       st.ErroredNodes,
-				ConflictedNodes:    st.ConflictedNodes,
-				Mode:               st.Mode.Label(),
-				CacheCap:           st.CacheCap,
-				CacheUsed:          st.CacheUsed,
-				NeedsSignIn:        st.NeedsSignIn,
-				SidecarUnavailable: st.SidecarUnavailable,
-			})
+			// Initial sync and large transfers can occupy the engine loop
+			// longer than Status's timeout. Keep polling: a busy engine is
+			// still running and later snapshots must reach the UI.
+			b.emitStatus(handle)
 		case <-done:
 			return
 		}
 	}
+}
+
+type inboxHandle interface {
+	Inbox() (engine.Inbox, error)
+}
+
+func (b *Backend) pumpInbox(handle inboxHandle, done <-chan struct{}) {
+	b.pumpInboxEvery(handle, done, 2*time.Second)
+}
+
+// pumpInboxEvery emits the initial inbox (including empty) and then a new
+// Inbox update whenever the DB-backed conflicts/errored set changes.
+func (b *Backend) pumpInboxEvery(handle inboxHandle, done <-chan struct{}, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var last protocol.Update
+	haveLast := false
+	emit := func() {
+		in, err := handle.Inbox()
+		if err != nil {
+			return
+		}
+		if len(in.Conflicts) > protocol.MaxInboxItems {
+			in.Conflicts = in.Conflicts[:protocol.MaxInboxItems]
+		}
+		if len(in.Errored) > protocol.MaxInboxItems {
+			in.Errored = in.Errored[:protocol.MaxInboxItems]
+		}
+		conflicts := append([]string(nil), in.Conflicts...)
+		errored := make([]protocol.ErroredItem, 0, len(in.Errored))
+		for _, item := range in.Errored {
+			errored = append(errored, protocol.ErroredItem{Path: item.Path, Error: item.Error})
+		}
+		update := protocol.Update{Update: protocol.UpdInbox, Conflicts: conflicts, Errored: errored}
+		if haveLast && sameInbox(last, update) {
+			return
+		}
+		last, haveLast = update, true
+		b.updating(update)
+	}
+	emit()
+	for {
+		select {
+		case <-ticker.C:
+			emit()
+		case <-done:
+			return
+		}
+	}
+}
+
+func sameInbox(a, b protocol.Update) bool {
+	if len(a.Conflicts) != len(b.Conflicts) || len(a.Errored) != len(b.Errored) {
+		return false
+	}
+	for i := range a.Conflicts {
+		if a.Conflicts[i] != b.Conflicts[i] {
+			return false
+		}
+	}
+	for i := range a.Errored {
+		if a.Errored[i] != b.Errored[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func capPtr(v uint64) *uint64 { return &v }

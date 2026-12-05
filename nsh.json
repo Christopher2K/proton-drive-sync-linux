@@ -1,0 +1,82 @@
+{
+  "name": "Proton Drive Sync",
+  "id": "dev.christopher2k.protondrivesync",
+  "version": "0.6.4",
+  "build": 1,
+  "nsh": "=0.7.2",
+  "entry": "app/app.tsx",
+  "appearance": "dark",
+  "singleInstance": true,
+  "application": {
+    "quitMode": "explicit"
+  },
+  "capabilities": {
+    "windows": true,
+    "application": true,
+    "openUrl": {
+      "schemes": ["https"]
+    }
+  },
+  "window": {
+    "title": "Proton Drive Sync",
+    "defaultSize": {
+      "width": 1080,
+      "height": 720
+    },
+    "minSize": {
+      "width": 900,
+      "height": 620
+    }
+  },
+  "resolve": {
+    "alias": {
+      "@app": "./app/"
+    }
+  },
+  "dependencies": {
+    "pds-native": {
+      "path": "ext/pds-native"
+    }
+  },
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "8px",
+        "background": "#101218",
+        "foreground": "#e7eaf0",
+        "card": "#1a1e28",
+        "card-foreground": "#e7eaf0",
+        "popover": "#1a1e28",
+        "popover-foreground": "#e7eaf0",
+        "primary": "#5b8def",
+        "primary-foreground": "#ffffff",
+        "secondary": "#151821",
+        "secondary-foreground": "#e7eaf0",
+        "muted": "#151821",
+        "muted-foreground": "#98a1b3",
+        "accent": "#222733",
+        "accent-foreground": "#e7eaf0",
+        "destructive": "#ef7373",
+        "destructive-foreground": "#1a0b0b",
+        "border": "#272d3a",
+        "input": "#272d3a",
+        "ring": "#6f9bf5",
+        "sidebar": "#151821",
+        "sidebar-foreground": "#e7eaf0",
+        "sidebar-accent": "#222733",
+        "sidebar-accent-foreground": "#e7eaf0",
+        "sidebar-border": "#272d3a",
+        "sidebar-ring": "#6f9bf5",
+        "faint": "#6b7486",
+        "inset": "#0d0f14",
+        "border-strong": "#364052",
+        "primary-hover": "#6f9bf5",
+        "success": "#44d19a",
+        "success-soft": "#113227",
+        "warning": "#f0b64a",
+        "warning-soft": "#33280e",
+        "danger-soft": "#361a1f"
+      }
+    }
+  }
+}

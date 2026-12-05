@@ -2,7 +2,7 @@
 
 ## 1. Product summary
 
-A **Linux** desktop app that syncs a Proton Drive account into a local folder. Built as a **MyGo (Go) desktop shell** (`mygo-shell/`) driving a **Go sync engine** (`engine-go/`), which calls the **official Proton Drive TypeScript SDK** running in an embedded Node.js sidecar. (macOS and Windows were dropped in v0.2; the desktop app defaults to **on-demand placeholders** — the sync root is a FUSE view that hydrates on open — with a full materialized mirror available in Settings, see F5.)
+A **Linux** desktop app that syncs a Proton Drive account into a local folder. Built as an **NSH 0.7.2 desktop shell** (`app/`, TSX) with a **thin Rust native adapter** (`ext/pds-native/`) driving a **Go sync engine** (`engine-go/`), which calls the **official Proton Drive TypeScript SDK** running in an embedded Node.js sidecar. (macOS and Windows were dropped in v0.2; the desktop app defaults to **on-demand placeholders** — the sync root is a FUSE view that hydrates on open — with a full materialized mirror available in Settings, see F5. MyGo remains only as the one-release rollback shell.)
 
 ## 2. Goals / non-goals
 
@@ -25,12 +25,12 @@ Three components:
 
 | Component | Tech | Role |
 |---|---|---|
-| **Host app (UI + orchestrator)** | MyGo shell (`mygo-shell/`, Go; MyGo UI toolkit) | Single main window, drives the engine over a JSON-line Unix socket, tray/autostart/single-instance |
+| **Host app (UI + orchestrator)** | NSH 0.7.2 shell (`app/`, TSX) + `pds-native` (`ext/pds-native/`, Rust) | Single main window, drives the engine through a typed native bridge; tray/autostart/single-instance |
 | **Sync engine** | Go (`engine-go/`, binary `pds-engine-go`) | Owns state DB, sync engine, upload/download queues, VFS store |
 | **SDK sidecar** | Node.js + `ProtonDriveApps/sdk` (client module) | All Drive traffic: auth session, listing, up/download, trash, event stream |
 | **VFS (M3 ✅)** | Go, go-fuse (`engine-go/internal/vfs/`) | Placeholder view of the remote tree — mounted at the sync root by the engine, or at a separate mountpoint by the shell; reads hydrate, writes queue uploads |
 
-- **IPC:** shell ↔ engine over a JSON-line Unix socket; engine ↔ Node sidecar over JSON-RPC on stdio.
+- **IPC:** TSX ↔ `pds-native` over generation-checked typed commands and subscribed events; `pds-native` ↔ engine over a JSON-line Unix socket (additive `Hello`/`Snapshot` on connect, plus legacy push updates); engine ↔ Node sidecar over JSON-RPC on stdio.
 - **State:** SQLite in the engine — node map (local path ↔ Drive node UID), pins, tombstones, transfer queue, eviction metadata, event cursor (resume token).
 - **Auth:** The SDK *deliberately excludes* login. The sidecar implements Proton auth (browser session-fork; SRP kept behind `PDS_AUTH=srp`) against official endpoints, modeled on how first-party clients wire it. The session is a `0600` file (`session.json`) under `$XDG_DATA_HOME/proton-drive-sync/`. Login screen shows the mandated disclosure: *"This is a third-party application not officially supported by Proton."*
 
@@ -68,12 +68,12 @@ Pause: freezes upload + download queues mid-transfer (block-level resume), stops
 - **Conversion:** switching modes moves existing content instead of re-transferring — mirror→placeholders moves every tracked file into the backing cache (hydrated, no download; untracked leftovers become dirty pending-uploads so nothing is stranded under the mount), placeholders→mirror moves hydrated files back into the root (never evicted content re-downloads via the normal materialization pass). Idempotent, crash-restartable, never deletes.
 - **Hydration:** on file open (FUSE read), content is fetched on demand.
 - **Write-through (M3.2 ✅ 2026-10-29):** files created through the mount upload on close (`release`/`fsync`); `mkdir`/`unlink`/`rmdir` mirror remotely (trash path). Backing content lives in `.pds-vfs-backing/`; uploads reuse the standard engine machinery (F7 collision check, retries, pause buffering). The mount itself is RW.
-- **Revision writes (M3.3 ✅ 2026-10-29):** snapshot-backed files open RW through the mount; the open waits (bounded) for hydration, edits land on the backing file, and `release`/`fsync` upload the revision against the existing `node_uid` (F7 `check_remote_head` guards stale heads). `O_TRUNC` (e.g. `fs::write`) works: fuser does not negotiate `ATOMIC_O_TRUNC`, so truncation arrives as `setattr(size, fh)` and defers to the open handle's `release` — one upload per write sequence, no empty intermediate. `truncate(2)` outside a handle queues the upload directly.
+- **Revision writes (M3.3 ✅ 2026-10-29):** snapshot-backed files open RW through the mount; the open waits (bounded) for hydration, edits land on the backing file, and `release`/`fsync` upload the revision against the existing `node_uid` (F7 `check_remote_head` guards stale heads). `O_TRUNC` (e.g. a truncating open/write) works: the FUSE layer does not negotiate `ATOMIC_O_TRUNC`, so truncation arrives as `setattr(size, fh)` and defers to the open handle's `release` — one upload per write sequence, no empty intermediate. `truncate(2)` outside a handle queues the upload directly.
 - **Pin/unpin (M3.2 ✅ 2026-10-29):** `pds pin <folder> <path>` marks the row pinned in the DB and hydrates it immediately; folder paths pin recursively. Pinned files are never evicted.
 - **Eviction (M3.2 ✅ 2026-10-29):** LRU cache with a configurable size cap. Never evicts pinned, dirty (un-uploaded), or open files, nor the file that just hydrated. Runs on the engine's idle path after hydrations; the snapshot flips `content_ready` back so the placeholder reappears immediately. **Cap (M3.5 ✅ 2026-10-30):** configurable on three surfaces — a per-root persisted Settings choice (Settings → Sync mode → Local cache, presets 2/5/10/25 GB or Unlimited), `$PDS_CACHE_CAP` (session-only), and `pds mount --cache-cap <SIZE>` (one invocation) — with precedence flag > env > Settings > the 10 GiB default. Settings changes apply **live** via `Command::SetEvictionCap` (immediate eviction pass when the new cap is already exceeded); `unlimited` disables eviction on every surface.
 - **POSIX semantics (Wave 5a ✅ 2026-11-04):** open descriptors are authoritative. `mmap` reads work for hydrated files and hydrate placeholders on the faulting read; `O_APPEND`, offset writes (`pwrite`), truncate-grow, rename-over-open, and unlink-while-open all follow POSIX: an fd keeps the inode it opened even after its path is replaced or removed, while the path converges on the new content and uploads exactly one revision. `statvfs` reports the backing filesystem's real non-zero capacity (walking to an existing ancestor, then the state dir, then a synthetic 1 TiB), never zeros. Special files are never followed, opened, hashed, or uploaded: symlinks, FIFOs, sockets, and device nodes are skipped and surfaced once per path as `Skipped` in the activity feed. Hardlinks (`nlink > 1`) are ordinary regular files: each name uploads as an independent node and the link relationship is not preserved.
 
-M3 progress (2026-10-29): placeholder mount, hydration, write-through, pins, LRU eviction, and in-place revision writes all work end-to-end (engine tests + real-kernel FUSE E2E in the VM). M3 is complete; M4 (hardening) next.
+M3 progress (2026-10-29): placeholder mount, hydration, write-through, pins, LRU eviction, and in-place revision writes all work end-to-end (engine tests + real-kernel FUSE E2E in the VM). M3 is complete; M4/M5 and the NSH shell migration are recorded in the milestone log below.
 
 ### F6 — Remote → local reconciliation
 
@@ -83,40 +83,44 @@ Sidecar consumes the SDK event stream; host applies create/update/trash events t
 
 Keep-both: the losing version is renamed `name (conflict YYYY-MM-DD HHmm).ext`; no silent overwrites in either direction. The timestamp is generated in UTC so a DST fold or a backwards clock correction cannot reuse a name; dedup is existence-based, so conflict copies from older local-time builds remain valid and are never overwritten. If the stamped name (or `… (2)`, `… (3)`, …) is already taken by a user file or another conflict copy, the next free sibling is used — the search advances monotonically and never reuses or overwrites an existing path, including when the conflicting item's own name already looks like a conflict copy.
 
-### F8 — Background service, start at login, tray (M5 ✅ 2026-10-31)
+### F8 — Background service, start at login, tray (M5 ✅ 2026-10-31; NSH shell ✅ 2026-12-05)
 
 The desktop app is the long-running sync service; there is no separate daemon.
 
 - **Start at login:** an XDG autostart entry
-  (`$XDG_CONFIG_HOME/autostart/proton-drive-sync.desktop`) launches
-  `proton-drive-sync --minimized` after the graphical session comes up. The
-  dashboard window is not opened: the process runs with only its tray icon
-  and creates the window on first use (tray click, menu action, or a second
-  launch). Systemd user units are not used: the tray needs the session and
-  the FUSE mount must share the process lifetime. Installed builds enable it
-  on first run; `Settings → Startup` toggles it, and the decision is persisted
-  in `$XDG_CONFIG_HOME/proton-drive-sync/app.conf` so a manual removal is
-  never silently undone. The `Exec=` path preserves distribution wrappers
-  (`argv[0]`) so Nix/Node environment injection survives.
-- **Tray icon:** StatusNotifierItem via `gpui-tray` (zbus on Linux). The icon
-  is drawn in code (no asset/theme dependency) with a status dot: running,
-  paused, delete-guard, sign-in required, stopped. Menu: Open Dashboard,
-  Pause/Resume, Open Sync Folder, Preferences…, Quit; primary activation
-  opens the dashboard.
-- **Window lifecycle:** a login start (`--minimized`) opens no dashboard
-  window; it is created on first use. Closing it minimizes while the tray is
-  usable (GPUI 0.2's Linux backend stops the event loop when the last window
-  is destroyed, and exposes no unminimize); with no tray host the close
-  quits and login start opens the dashboard instead of running windowless.
-  `Quit` lives in the tray and in Settings.
-- **Single instance:** a later launch sends `show` over
-  `$XDG_RUNTIME_DIR/proton-drive-sync.sock` and exits, so two engines can
-  never share one SQLite DB / FUSE mount.
-- Tray availability is probed over D-Bus (`org.kde.StatusNotifierWatcher`).
-  GNOME needs the AppIndicator extension; bare compositors need a panel
-  (waybar etc.). The app degrades to "dashboard at login" without one.
+  (`$XDG_CONFIG_HOME/autostart/proton-drive-sync.desktop`) launches the packaged
+  launcher with `--minimized` after the graphical session comes up. The
+  dashboard window is not opened: the process runs window-only (with a tray
+  icon when a StatusNotifierItem host exists) and creates the window on first
+  use (tray click, menu action, or a second launch). Systemd user units are not
+  used: the tray needs the session and the FUSE mount must share the process
+  lifetime. Installing the app does not create the entry; `Settings → Startup`
+  toggles it, and a disabled entry (`Hidden=true` or
+  `X-GNOME-Autostart-enabled=false`) is never silently re-enabled. `pds-native`
+  migrates an existing MyGo login entry on first launch. `Exec=` preserves
+  distribution wrappers via `PDS_AUTOSTART_EXE` so Nix/Node environment
+  injection survives.
+- **Tray icon:** NSH's StatusNotifierItem tray. The current icon is the app icon
+  with a status tooltip; menu items are Open Dashboard, Pause/Resume, Open Sync
+  Folder, Preferences…, Quit; primary activation opens the dashboard. Dynamic
+  status-dot icons are a deferred enhancement, not current behavior.
+- **Window lifecycle:** NSH runs in explicit-quit mode. A login start
+  (`--minimized`) opens no dashboard window; it is created on first use.
+  Closing the window hides it while sync continues. `Quit` (tray or Settings)
+  stops the engine and its sidecar, then quits.
+- **Single instance:** the NSH manifest enables single-instance locking before
+  the app entry and engine start. A later launch asks the running instance to
+  show its dashboard and exits, so two engines can never share one SQLite DB /
+  FUSE mount.
+- **No-tray limitation:** NSH 0.7.2 exposes no StatusNotifierItem host probe.
+  Without a tray host the tray call fails and the app keeps running
+  window-only; closing the window then leaves it running with no visible icon,
+  so relaunching `proton-drive-sync` is the way back. GNOME needs the
+  AppIndicator extension; bare compositors need a panel (waybar etc.). A
+  graceful no-tray fallback is deferred.
 - Explicitly **not** done: syncing while nobody is logged in (no system
-  daemon), multiple instances, and GNOME's built-in tray (it has none).
+  daemon), multiple instances, GNOME's built-in tray (it has none), broad
+  keyboard shortcut/command-registry expansion, and dynamic tray status icons.
 
 ## 5. Compliance requirements (from Proton's SDK terms)
 
@@ -124,11 +128,11 @@ The desktop app is the long-running sync service; there is no separate daemon.
 - Event-based sync only; SDK-grade caching, parallelism limits, exponential backoff.
 - No Proton logos/branding; clearly unofficial; credential-prompt disclosure text.
 
-## 6. UI outline (GPUI, Linux)
+## 6. UI outline (NSH, Linux)
 
-One main window: sidebar navigation (**Overview / Activity / Conflicts / Settings**) · account + engine-state badge · big pause/resume toggle · activity/event log · conflicts + failed-uploads inbox (from the state DB) · settings for the sync root, the **sync mode** (on-demand placeholders ⇄ mirror, with a confirm dialog and one-time layout notices), and **start at login**. Browser-based sign-in with the mandated disclosure; sign-out confirmation modal. Keyboard-first: actions bound in `crates/app/src/actions.rs`.
+One NSH main window: sidebar navigation (**Overview / Activity / Conflicts / Settings**) · account + engine-state badge · big pause/resume toggle · activity/event log · conflicts + failed-uploads inbox (from the state DB) · settings for the sync root, the **sync mode** (on-demand placeholders ⇄ mirror, with a confirm dialog and one-time layout notices), the local cache cap, and **start at login**. Browser-based sign-in with the mandated disclosure; sign-out confirmation modal. Controls are accessible and labelled; a broader keyboard shortcut/command-registry expansion is deliberately deferred.
 
-A tray icon mirrors the engine state and offers Open Dashboard / Pause-Resume / Open Sync Folder / Preferences / Quit (F8). Closing the window keeps the service running; the dashboard is one click away.
+A tray icon mirrors the engine state through its tooltip and menu: Open Dashboard / Pause-Resume / Open Sync Folder / Preferences / Quit (F8). Closing the window keeps the service running; the dashboard is one click away when a tray host exists (see the no-tray limitation in F8).
 
 ## 7. Milestones
 
@@ -137,14 +141,15 @@ A tray icon mirrors the engine state and offers Open Dashboard / Pause-Resume / 
 - **M2 — GPUI desktop shell (Linux):** single-window app; login, overview, activity, conflicts, settings, sign-out. ✅ 2026-10-29 (rewritten from the v0.1 tray shell when the project went Linux-only).
 - **M3 — Linux VFS:** FUSE mount, placeholders, hydration (M3.1 ✅ 2026-10-29), write-through + pins + LRU eviction (M3.2 ✅ 2026-10-29, E2E-proven in the VM), revision writes (M3.3 ✅ 2026-10-29), desktop integration: placeholder mode as the app default, mount at the sync root, external engine state, mode setting + safe conversion (M3.4 ✅ 2026-10-30).
 - **M4 — Hardening:** conflict soak tests, backoff/rate-limit validation, SDK upgrade rehearsal (M4 ✅ 2026-10-30 — see `docs/sdk-upgrade-rehearsal.md`; soak found + fixed the F7 remote-delete race, crash-interrupted transfers now recover on startup).
-- **M5 — Background service, login start, tray (F8):** ✅ 2026-10-31 — XDG autostart with a persisted toggle, StatusNotifierItem tray with status icon and actions, close-to-tray window lifecycle, single-instance socket, no-tray-host fallback.
+- **M5 — Background service, login start, tray (F8):** ✅ 2026-10-31 — XDG autostart with a persisted toggle, StatusNotifierItem tray with status icon and actions, close-to-tray window lifecycle, single-instance socket, no-tray-host fallback. *(MyGo shell behavior at that milestone; current NSH behavior and limitations are in F8/M6.)*
+- **M6 — NSH shell migration:** ✅ implementation and packaging 2026-12-05 — NSH 0.7.2 TSX shell (`app/`) + thin `pds-native` Rust bridge over the unchanged Go engine and Node sidecar; additive `Hello`/`Snapshot`; Nix release-artifact packaging with `PDS_ARTIFACT` override; Ubuntu 24.04 GTK4/WebKitGTK 6.0 staging; real packaged Login/Overview smoke. MyGo remains the one-release rollback. Release acceptance still pending: pin the published artifact hash, then run clean-machine packaged smoke (see `docs/research/nsh-migration.md`).
 
 ## 8. Key risks
 
 1. **Auth is DIY** — biggest unknown; de-risked in M0 (reference: first-party clients, `proton-sdk-rs2`).
 2. **Crypto migration (end 2026/early 2027)** — mitigated by pinning to the official SDK and tracking releases.
 3. **SDK interface churn** — isolate all SDK calls behind one sidecar module.
-4. **GPUI on Linux** — GPU drivers vary widely; the app must start (or degrade cleanly) under software rendering (llvmpipe); validated with Xvfb before each release.
+4. **NSH on Linux** — the shell needs GTK4/WebKitGTK 6.0 (Ubuntu 24.04 baseline), and GPU/WebKit rendering varies by distro; the packaged app must start (or degrade cleanly) under software rendering and pass packaged smoke tests on amd64 and a clean machine.
 
 ## 9. Open questions
 

@@ -453,6 +453,38 @@ func (d *Db) UploadError(localPath string) (string, error) {
 	return e.String, nil
 }
 
+// ErroredUpload is one terminally-errored node with its recorded error text.
+type ErroredUpload struct {
+	LocalPath string
+	Error     string
+}
+
+// ErroredUploads returns all terminally errored nodes with their error text,
+// ordered by path (Inbox producer).
+func (d *Db) ErroredUploads() ([]ErroredUpload, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, err := d.conn.Query(
+		"SELECT local_path, last_error FROM nodes WHERE last_error IS NOT NULL ORDER BY local_path")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ErroredUpload
+	for rows.Next() {
+		var item ErroredUpload
+		var message sql.NullString
+		if err := rows.Scan(&item.LocalPath, &message); err != nil {
+			return nil, err
+		}
+		if message.Valid {
+			item.Error = message.String
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // ErroredPaths returns the paths of all terminally errored nodes.
 func (d *Db) ErroredPaths() ([]string, error) {
 	d.mu.Lock()

@@ -19,6 +19,7 @@ devenv.local.yaml
 /dist/
 /staging/
 /result
+/.nsh/
 
 # Secrets / local state
 .env

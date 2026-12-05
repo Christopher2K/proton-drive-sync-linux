@@ -13,9 +13,14 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  NFPM_VERSION: "2.48.0"
+  NSH_VERSION: "0.7.2"
+
 jobs:
   # Version sites must never drift: sidecar/package.json is the source of
-  # truth and scripts/release.sh mirrors it to config.ts + the Nix files.
+  # truth and scripts/release.sh mirrors it to the shell metadata, Nix files,
+  # NSH manifest/lock, and the pds-native crate + lock.
   versions:
     name: version consistency
     runs-on: ubuntu-latest
@@ -23,6 +28,35 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: ./scripts/check-versions.sh
+
+  # Workflow and release-script lint. Keep the tool versions pinned so a new
+  # actionlint release cannot fail an unrelated PR.
+  lint:
+    name: actionlint + shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: "1.7.7"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - name: Shellcheck release scripts
+        run: shellcheck scripts/*.sh packaging/linux/*.sh
+
+      - name: Install actionlint
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+
+      - name: Actionlint workflows
+        run: exec "$RUNNER_TEMP/actionlint"
 
   tests:
     name: devenv tests
@@ -81,3 +115,110 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ runner.os }}-go-${{ hashFiles('engine-go/go.mod', 'engine-go/go.sum', 'devenv.lock') }}
+
+  # NSH shell + native adapter checks and a real package/stage/nfpm smoke.
+  # Deliberately Ubuntu 24.04 for the GTK4/WebKitGTK 6.0 host NSH requires,
+  # matching the release builders.
+  nsh:
+    name: NSH shell + packaging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.3"
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install NSH/GTK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libglib2.0-dev libjson-glib-dev \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            desktop-file-utils appstream
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            .nsh/rust/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        env:
+          NSH_SHA256: cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec
+        run: |
+          archive="$RUNNER_TEMP/nsh.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz"
+          echo "${NSH_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$HOME/.local/nsh"
+          tar -xzf "$archive" -C "$HOME/.local/nsh" --strip-components=1
+          echo "$HOME/.local/nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH app dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type-check and test the NSH app
+        run: |
+          nsh check .
+          nsh test . -j 2
+
+      - name: Test the native adapter
+        run: cargo test --manifest-path ext/pds-native/Cargo.toml
+
+      - name: Vendor the sidecar
+        run: |
+          cd sidecar
+          npm ci --no-audit --no-fund
+          npm run typecheck
+
+      - name: Build the Go engine
+        run: |
+          mkdir -p build
+          CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
+            -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
+
+      - name: Package and stage the NSH app
+        run: |
+          nsh package --target linux -o "$RUNNER_TEMP/nsh-package" .
+          ./packaging/linux/stage-nsh.sh \
+            "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
+            build/pds-engine-go \
+            sidecar \
+            staging
+          ./packaging/linux/check-staging.sh staging
+
+      - name: Validate the nfpm config
+        run: |
+          curl -fsSL -o /tmp/nfpm.tar.gz \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          mkdir -p dist
+          PDS_VERSION=0.0.0 PDS_ARCH=amd64 /tmp/nfpm package \
+            --config packaging/nfpm.yaml --packager deb --target dist/
+          PDS_VERSION=0.0.0 PDS_ARCH=amd64 /tmp/nfpm package \
+            --config packaging/nfpm.yaml --packager rpm --target dist/
+          dpkg-deb -c dist/proton-drive-sync_0.0.0_amd64.deb >/dev/null
+          ls -l dist

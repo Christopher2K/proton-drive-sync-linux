@@ -17,6 +17,31 @@ const (
 	CmdShutdown    = "Shutdown"
 	CmdSetCacheCap = "SetCacheCap"
 	CmdSetMode     = "SetMode"
+	// CmdHello asks for a per-client Snapshot (protocol 1). Legacy MyGo
+	// never sends it and keeps receiving the additive legacy update stream.
+	CmdHello = "Hello"
+)
+
+// ProtocolVersion is the snapshot protocol version answered by Hello.
+const ProtocolVersion = 1
+
+// MaxInboxItems bounds the conflict/errored lists carried by Inbox updates
+// and Snapshots. Status counts still report the full DB totals.
+const MaxInboxItems = 1000
+
+// Snapshot machine values (never user-facing labels).
+const (
+	AuthStateUnknown      = "unknown"
+	AuthStateSignedOut    = "signed_out"
+	AuthStateLoginPending = "login_pending"
+	AuthStateLoginFailed  = "login_failed"
+	AuthStateSignedIn     = "signed_in"
+
+	PhaseStarting = "starting"
+	PhaseLogin    = "login"
+	PhaseRunning  = "running"
+	PhaseFailed   = "failed"
+	PhaseStopped  = "stopped"
 )
 
 // Sync mode values accepted by SetMode.
@@ -34,9 +59,10 @@ const (
 // engine accepts the shell's shape, and also tolerates the serde indexed
 // form ({"cmd":"SetMode","0":...}) for forward compatibility.
 type Command struct {
-	Cmd  string  `json:"cmd"`
-	Cap  *uint64 `json:"cap,omitempty"`
-	Mode string  `json:"mode,omitempty"`
+	Cmd      string  `json:"cmd"`
+	Cap      *uint64 `json:"cap,omitempty"`
+	Mode     string  `json:"mode,omitempty"`
+	Protocol int     `json:"protocol,omitempty"`
 }
 
 // UnmarshalJSON also tolerates the serde tuple-variant indexed spelling
@@ -105,6 +131,7 @@ const (
 	UpdModeSwitched     = "ModeSwitched"
 	UpdFailed           = "Failed"
 	UpdExited           = "Exited"
+	UpdSnapshot         = "Snapshot"
 )
 
 // Update is one update line to the shell. Field names and omission rules
@@ -131,6 +158,19 @@ type Update struct {
 	NeedsSignIn        bool    `json:"needs_sign_in,omitempty"`
 	SidecarUnavailable bool    `json:"sidecar_unavailable,omitempty"`
 
+	// Snapshot envelope and replace-only sections. These fields are omitted
+	// from legacy updates; MyGo ignores them when present. Every broadcast
+	// update carries instance+seq so snapshot-capable clients can detect a
+	// dropped line and ask for a fresh Snapshot with Hello.
+	Protocol       int                `json:"protocol,omitempty"`
+	Instance       string             `json:"instance,omitempty"`
+	Seq            string             `json:"seq,omitempty"`
+	Phase          string             `json:"phase,omitempty"`
+	Auth           *AuthSnapshot      `json:"auth,omitempty"`
+	StatusSnapshot *StatusSnapshot    `json:"status,omitempty"`
+	InboxSnapshot  *InboxSnapshot     `json:"inbox,omitempty"`
+	Lifecycle      *LifecycleSnapshot `json:"lifecycle,omitempty"`
+
 	AtUnix int64  `json:"at_unix,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Path   string `json:"path,omitempty"`
@@ -144,6 +184,49 @@ type Update struct {
 type ErroredItem struct {
 	Path  string `json:"path"`
 	Error string `json:"error"`
+}
+
+// AuthSnapshot is the replace-only auth section of a Snapshot. Login_url,
+// user_code and error are null when absent so late clients can tell "cleared"
+// from "not yet seen".
+type AuthSnapshot struct {
+	State    string  `json:"state"`
+	Email    *string `json:"email"`
+	LoginURL *string `json:"login_url"`
+	UserCode *string `json:"user_code"`
+	Error    *string `json:"error"`
+}
+
+// StatusSnapshot is the full engine status in a Snapshot. Byte/count/sequence
+// values are decimal strings so QuickJS clients never lose uint64 precision;
+// cache_cap is null for unlimited.
+type StatusSnapshot struct {
+	State              string  `json:"state"`
+	Mode               string  `json:"mode"`
+	CacheCap           *string `json:"cache_cap"`
+	CacheUsed          string  `json:"cache_used"`
+	SyncedNodes        string  `json:"synced_nodes"`
+	DirtyNodes         string  `json:"dirty_nodes"`
+	QueuedTombstones   string  `json:"queued_tombstones"`
+	ErroredNodes       string  `json:"errored_nodes"`
+	ConflictedNodes    string  `json:"conflicted_nodes"`
+	NeedsSignIn        bool    `json:"needs_sign_in"`
+	SidecarUnavailable bool    `json:"sidecar_unavailable"`
+}
+
+// InboxSnapshot is the replace-only conflicts/errored-upload section.
+type InboxSnapshot struct {
+	Conflicts []string      `json:"conflicts"`
+	Errored   []ErroredItem `json:"errored"`
+}
+
+// LifecycleSnapshot carries one-shot notices a late client would otherwise
+// miss (layout migration, mount fallback, fatal failure).
+type LifecycleSnapshot struct {
+	EngineStarted  bool    `json:"engine_started"`
+	LayoutMigrated bool    `json:"layout_migrated"`
+	MountError     *string `json:"mount_error"`
+	Fatal          *string `json:"fatal"`
 }
 
 // MarshalUpdate serializes an update to one JSON line (no trailing newline).

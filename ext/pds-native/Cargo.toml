@@ -1,0 +1,24 @@
+[package]
+name = "pds-native"
+version = "0.6.4"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+# The crate is a standalone NSH native module; the repository has no Cargo
+# workspace.
+[workspace]
+
+[dependencies]
+nsh-core = "=0.7.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Only the broadcast channel is used: the supervisor and its process I/O run
+# on standard threads, and NSH already runs Tokio for its own task engine.
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

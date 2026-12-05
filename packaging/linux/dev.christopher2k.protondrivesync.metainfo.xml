@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.christopher2k.protondrivesync</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Proton Drive Sync</name>
+  <summary>Sync a folder with Proton Drive (unofficial)</summary>
+  <developer>
+    <name>Christopher N. Katoyi Kaba</name>
+  </developer>
+  <description>
+    <p>
+      Proton Drive Sync keeps a local folder in sync with Proton Drive. It is a
+      native Linux desktop application with a Go sync engine and the official
+      Proton Drive SDK running in a bundled Node.js sidecar.
+    </p>
+    <p>
+      This is a third-party application not officially supported by Proton.
+      Remote deletions always go to Proton Drive Trash, and conflicting edits
+      are kept side by side instead of being overwritten.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.christopher2k.protondrivesync.desktop</launchable>
+  <provides>
+    <binary>proton-drive-sync</binary>
+  </provides>
+  <url type="homepage">https://github.com/Christopher2K/proton-drive-sync-linux</url>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@"/>
+  </releases>
+</component>

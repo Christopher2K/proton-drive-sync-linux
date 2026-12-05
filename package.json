@@ -1,0 +1,17 @@
+{
+  "name": "proton-drive-sync-shell",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "nsh check",
+    "test": "nsh test",
+    "lint": "biome check .",
+    "format": "biome check --write --unsafe ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6"
+  },
+  "dependencies": {
+    "valibot": "^1.6.0"
+  }
+}

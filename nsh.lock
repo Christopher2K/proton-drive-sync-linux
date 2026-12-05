@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "pds-native",
+      "version": "0.6.4",
+      "path": "ext/pds-native",
+      "module": "pds-native"
+    }
+  ]
+}

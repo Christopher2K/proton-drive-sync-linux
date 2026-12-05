@@ -1,11 +1,17 @@
 name: Release
 
 # Triggered by pushing a v* tag — created by .github/workflows/tag-release.yml
-# once a release PR (scripts/release.sh) merges, or by hand. Builds the
-# release binaries on ubuntu-22.04 (both Go modules are pure Go; with
-# CGO_ENABLED=0 the binaries are fully static, so no glibc floor applies),
-# vendors the sidecar, and publishes tarball, .deb, .rpm and checksums to a
-# GitHub Release. An existing tag can be rebuilt via workflow_dispatch
+# once a release PR (scripts/release.sh) merges, or by hand.
+#
+# Builds on Ubuntu 24.04 because NSH's GTK4/WebKitGTK 6.0 host is newer than
+# the GTK 4.6 available on 22.04. Each job:
+#   1. builds the NSH app with the pinned `nsh package --target linux`;
+#   2. stages a self-contained /usr/lib/proton-drive-sync tree (runner + nsh/
+#      + Go engine + vendored Node sidecar) and the /usr/bin launcher;
+#   3. publishes tarball, .deb, .rpm and checksums to a GitHub Release.
+#
+# MyGo remains in the tree as the production rollback path; this workflow
+# packages the NSH shell. An existing tag can be rebuilt via workflow_dispatch
 # (input: tag).
 
 on:
@@ -26,22 +32,22 @@ concurrency:
 
 env:
   NFPM_VERSION: "2.48.0"
+  NSH_VERSION: "0.7.2"
 
 jobs:
   build:
     name: build (${{ matrix.arch }})
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
-            runs-on: ubuntu-22.04
+            runs-on: ubuntu-24.04
             nfpm_arch: x86_64
-          - arch: arm64
-            runs-on: ubuntu-22.04-arm
-            nfpm_arch: arm64
+            nsh_platform: linux-x86_64
+            nsh_sha256: cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -49,8 +55,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      # The MyGo shell module (mygo-shell/go.mod) requires Go 1.27.3, so
-      # pin the exact toolchain here — no GOTOOLCHAIN download needed.
+      # The Go engine module declares Go 1.26; pin the release toolchain so
+      # no GOTOOLCHAIN download is needed.
       - name: Install Go
         uses: actions/setup-go@v6
         with:
@@ -61,6 +67,51 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # NSH's `package` command bundles the app with Bun's tooling and builds
+      # the pds-native Rust crate against GTK4/WebKitGTK 6.0 headers.
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install NSH build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libglib2.0-dev libjson-glib-dev \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            desktop-file-utils appstream
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            .nsh/rust/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH ${{ env.NSH_VERSION }}
+        env:
+          NSH_PLATFORM: ${{ matrix.nsh_platform }}
+          NSH_SHA256: ${{ matrix.nsh_sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/nsh.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-${NSH_PLATFORM}.tar.gz"
+          echo "${NSH_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$HOME/.local/nsh"
+          tar -xzf "$archive" -C "$HOME/.local/nsh" --strip-components=1
+          echo "$HOME/.local/nsh/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/nsh/bin/nsh" --version
+
       - name: Parse version from the tag
         id: meta
         run: |
@@ -68,46 +119,49 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "releasing $TAG (version $version)"
 
-      - name: Build release binaries
-        env:
-          version: ${{ steps.meta.outputs.version }}
-          arch: ${{ matrix.arch }}
-        run: |
-          mkdir -p build
-          CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
-            -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
-          CGO_ENABLED=0 go -C mygo-shell build -trimpath -ldflags "-s -w" \
-            -o "$GITHUB_WORKSPACE/build/proton-drive-sync" .
+      - name: Verify version sites
+        run: ./scripts/check-versions.sh
 
-          # Smoke: both binaries must exist and the engine's flag parser
-          # must answer --help (Go exits 0 for -help). The UI binary is
-          # not run (it opens a window); version consistency is enforced
-          # separately by scripts/check-versions.sh.
-          test -x build/proton-drive-sync && test -x build/pds-engine-go
-          build/pds-engine-go --help >/dev/null
-          echo "smoke ok: $(file build/proton-drive-sync build/pds-engine-go)"
+      # The NSH app imports valibot from the root package.json; install it
+      # before bundling. The sidecar's own dependency tree is vendored below.
+      - name: Install NSH app dependencies
+        run: bun install --frozen-lockfile
 
       - name: Vendor the sidecar
         run: |
           cd sidecar
           npm ci --no-audit --no-fund
-          npx patch-package
           npm run typecheck
 
-      - name: Stage the install tree
+      - name: Build the Go engine
         run: |
-          mkdir -p staging/bin \
-                   staging/share/proton-drive-sync \
-                   staging/share/applications \
-                   staging/share/icons/hicolor/scalable/apps
-          install -m755 build/proton-drive-sync staging/bin/
-          install -m755 build/pds-engine-go staging/bin/
-          cp -R sidecar staging/share/proton-drive-sync/sidecar
-          rm -f staging/share/proton-drive-sync/sidecar/package-lock.json
-          install -m644 packaging/linux/proton-drive-sync.desktop \
-            staging/share/applications/proton-drive-sync.desktop
-          install -m644 packaging/linux/icon.svg \
-            staging/share/icons/hicolor/scalable/apps/proton-drive-sync.svg
+          mkdir -p build
+          CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
+            -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
+          test -x build/pds-engine-go
+          build/pds-engine-go --help >/dev/null 2>&1
+          echo "engine smoke ok"
+
+      - name: Package the NSH app
+        env:
+          version: ${{ steps.meta.outputs.version }}
+        run: |
+          nsh package --target linux --app-version "$version" \
+            -o "$RUNNER_TEMP/nsh-package" .
+          test -x "$RUNNER_TEMP/nsh-package/Proton Drive Sync/ProtonDriveSync"
+          echo "nsh package smoke ok"
+
+      - name: Stage the install tree
+        env:
+          version: ${{ steps.meta.outputs.version }}
+        run: |
+          ./packaging/linux/stage-nsh.sh \
+            "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
+            build/pds-engine-go \
+            sidecar \
+            staging \
+            "$version"
+          ./packaging/linux/check-staging.sh staging "$version"
 
       - name: Build the tarball
         env:
@@ -118,7 +172,7 @@ jobs:
           mkdir -p dist
           cp -R staging "$dir"
           cp README.md LICENSE packaging/linux/install.sh "$dir/"
-          tar -a -c -f "dist/${dir}.tar.xz" "$dir"
+          tar -cJf "dist/${dir}.tar.xz" "$dir"
 
       - name: Build .deb and .rpm (nfpm)
         env:

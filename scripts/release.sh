@@ -10,18 +10,19 @@
 #   2. Computes the next version and rewrites every version site
 #      (sidecar package.json — the source of truth — plus the Proton
 #      compliance APP_VERSION string in sidecar/src/config.ts, the MyGo
-#      shell version and fallback, and the Nix derivations).
+#      rollback shell version and fallback, the Nix derivations, the NSH
+#      app version/build, nsh.lock, and the pds-native Rust crate + lock).
 #   3. Regenerates CHANGELOG.md with git-cliff from conventional commits.
 #   4. Commits `chore(release: vX.Y.Z)` on `release/vX.Y.Z`, pushes the branch
 #      and opens the PR (squash-merge it like any other change).
 #   5. After the merge, .github/workflows/tag-release.yml sees the new
 #      product version on main, tags `vX.Y.Z` and dispatches the release
-#      build (.github/workflows/release.yml: Go binaries + vendored sidecar,
-#      tarball, .deb, .rpm, GitHub Release).
+#      build (.github/workflows/release.yml: NSH app + Go engine + vendored
+#      sidecar, tarball, .deb, .rpm, GitHub Release).
 #
-# Requires: git, git-cliff, gh (all in devenv; gh must be authenticated
-# — `gh auth status`). Without gh the branch is still pushed and the
-# script prints the URL for opening the PR by hand.
+# Requires: git, git-cliff, gh, python3 (all in devenv; gh must be
+# authenticated — `gh auth status`). Without gh the branch is still pushed
+# and the script prints the URL for opening the PR by hand.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -84,7 +85,43 @@ rewrite mygo-shell/version.go "s/return \"$version\"/return \"$next\"/"
 rewrite nix/package.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 rewrite nix/sidecar.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 
-# 5. Verify nothing drifted, then generate the changelog. The release commit
+# 5. NSH app metadata. `build` must increase monotonically for app stores,
+#    so bump it alongside the product version. The NSH toolchain pin
+#    ("nsh": "=0.7.2") is deliberately not touched here.
+nsh_build="$(sed -n 's/^  "build": \([0-9][0-9]*\),$/\1/p' nsh.json | head -n1)"
+[ -n "$nsh_build" ] || { echo "release: could not read nsh.json build number" >&2; exit 1; }
+next_build="$((nsh_build + 1))"
+rewrite nsh.json "s/\"version\": \"$version\"/\"version\": \"$next\"/"
+rewrite nsh.json "s/\"build\": $nsh_build/\"build\": $next_build/"
+
+# 6. The Rust native adapter and its lockfile. nsh.lock records the resolved
+#    local nshm version, so bump its package entry too.
+rewrite ext/pds-native/Cargo.toml "s/^version = \"$version\"/version = \"$next\"/"
+rewrite nsh.lock "s/\"version\": \"$version\"/\"version\": \"$next\"/"
+python3 - "$version" "$next" <<'PY'
+import re
+import sys
+
+old, new = sys.argv[1], sys.argv[2]
+path = "ext/pds-native/Cargo.lock"
+with open(path, encoding="utf-8") as handle:
+    text = handle.read()
+updated, count = re.subn(
+    r'(\[\[package\]\]\nname = "pds-native"\nversion = ")' + re.escape(old) + r'(")',
+    r"\g<1>" + new + r"\g<2>",
+    text,
+    count=1,
+)
+if count != 1:
+    raise SystemExit(
+        f"release: could not rewrite the pds-native version in {path} "
+        f"(found {count} matches)"
+    )
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(updated)
+PY
+
+# 7. Verify nothing drifted, then generate the changelog. The release commit
 #    is not tagged yet, so label the unreleased section with the new tag.
 #    --prepend (not -o) is required: `-o` truncates the file and `--unreleased`
 #    only renders commits since the last tag, so every earlier release section
@@ -104,7 +141,9 @@ fi
 git switch -c "$release_branch"
 git add sidecar/package.json sidecar/src/config.ts \
   mygo-shell/mygo.json mygo-shell/version.go \
-  nix/package.nix nix/sidecar.nix CHANGELOG.md
+  nix/package.nix nix/sidecar.nix \
+  nsh.json nsh.lock ext/pds-native/Cargo.toml ext/pds-native/Cargo.lock \
+  CHANGELOG.md
 git commit -m "chore(release: v$next): bump version and changelog" --quiet
 
 # --- push + open the PR -------------------------------------------------------
