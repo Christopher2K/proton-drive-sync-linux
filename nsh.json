@@ -1,8 +1,8 @@
 {
   "name": "Proton Drive Sync",
   "id": "dev.christopher2k.protondrivesync",
-  "version": "0.7.0",
-  "build": 2,
+  "version": "0.7.1",
+  "build": 3,
   "nsh": "=0.7.2",
   "entry": "app/app.tsx",
   "appearance": "dark",
