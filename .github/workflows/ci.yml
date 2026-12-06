@@ -100,8 +100,8 @@ jobs:
     name: devenv tests
     runs-on: ubuntu-24.04
     # The Rust engine battery plus the npm ci + typecheck + test sidecar leg.
-    # 20 min leaves ample headroom.
-    timeout-minutes: 20
+    # Cold-cache NSH/native builds also run here; allow for their compile time.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
