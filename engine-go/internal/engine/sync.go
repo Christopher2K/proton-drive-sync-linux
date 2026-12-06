@@ -217,6 +217,18 @@ func (e *Engine) enumerateRemote(root *sidecar.Node) error {
 }
 
 func (e *Engine) upsertFromNode(node *sidecar.Node, rel string, state db.State) error {
+	// Enumeration/tree_refresh must not regress a row past an upload this
+	// engine already made: a delayed echo of an older own head is not a
+	// remote change.
+	if state == db.StateSynced && !node.IsFolder() && node.SHA1 != nil {
+		existing, err := e.db.NodeByUID(node.UID)
+		if err != nil {
+			return err
+		}
+		if e.staleOwnHead(node.UID, existing, *node.SHA1) {
+			return nil
+		}
+	}
 	// Mode is local-only (D2): a remote update must not wipe a user mode.
 	var mode *uint32
 	if row, err := e.db.NodeByPath(rel); err == nil && row != nil {
@@ -271,6 +283,16 @@ func (e *Engine) remoteFilesNeedingDownload() ([]struct{ rel, uid string }, erro
 			continue
 		}
 		if localContentDiverged(row, abs) {
+			// If the listed head is one of this engine's own uploads, the
+			// on-disk difference is a newer local edit, not a remote change:
+			// keep the bytes and queue the follow-up revision instead of
+			// creating a conflict copy and downloading our own head back.
+			if row.SHA1 != nil && e.ownUploadHeadIndex(row.NodeUID, *row.SHA1) >= 0 {
+				if err := e.upsertLocalFile(row.LocalPath); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			conflicted, err := renameForConflict(e.db, e.root, row.LocalPath)
 			if err != nil {
 				return nil, err
@@ -279,8 +301,10 @@ func (e *Engine) remoteFilesNeedingDownload() ([]struct{ rel, uid string }, erro
 				row.LocalPath, conflicted)
 			e.emitActivity(ActivityConflict, row.LocalPath,
 				fmt.Sprintf("kept both; local copy renamed to %s", conflicted))
+			out = append(out, struct{ rel, uid string }{row.LocalPath, row.NodeUID})
+			continue
 		}
-		out = append(out, struct{ rel, uid string }{row.LocalPath, row.NodeUID})
+		// Content already matches the listed head: nothing to download.
 	}
 	return out, nil
 }
@@ -325,10 +349,13 @@ func (e *Engine) scanLocalOnly() ([]string, error) {
 				if row == nil {
 					out = append(out, rel)
 				}
-			case entryMissing:
+			case entrySpecial:
 				if special != "" {
 					e.reportSpecial(rel, special)
 				}
+			case entryMissing, entryUnknown:
+				// Vanished between read_dir and lstat, or unstatable for a
+				// reason other than ENOENT: adopt nothing and delete nothing.
 			}
 		}
 		for _, dir := range dirs {
@@ -350,6 +377,14 @@ func (e *Engine) scanLocalOnly() ([]string, error) {
 // ---- F2: local watcher → upload queue ----
 
 func (e *Engine) handleFsBatch(events []fsEvent) error {
+	for _, ev := range events {
+		if ev.Op == fsOverflowOp {
+			// The watcher's bounded coalescing buffer overflowed; its path
+			// set was discarded to keep memory bounded. Recover by walking
+			// the live tree instead of silently missing edits/deletes.
+			return e.handleWatcherOverflow()
+		}
+	}
 	// A local folder rename/move is not a delete + create (TG-06): pair the
 	// inode of a vanished tracked directory with a newly appeared one and
 	// re-key the subtree remotely before the delete path can trash it.
@@ -423,6 +458,13 @@ func (e *Engine) handleFsBatch(events []fsEvent) error {
 				// Already gone: the delete path re-checks liveness.
 				queue = append(queue, queueItem{rel, false})
 			}
+		case entrySpecial:
+			if special != "" {
+				e.reportSpecial(rel, special)
+			}
+		case entryUnknown:
+			// Lstat failed for a reason other than ENOENT: the path may still
+			// exist. Never turn an unstatable path into a delete or write.
 		}
 	}
 	for _, q := range queue {
@@ -447,6 +489,12 @@ func (e *Engine) handleFsBatch(events []fsEvent) error {
 			} else if err := e.handleLocalDelete(q.rel); err != nil {
 				return err
 			}
+		case entrySpecial:
+			if special != "" {
+				e.reportSpecial(q.rel, special)
+			}
+		case entryUnknown:
+			// Unstatable path: suppress both the upload and the delete.
 		case entryDir:
 			// Appeared as a directory after the event was queued.
 			if _, err := e.ensureRemoteFolder(q.rel); err != nil {
@@ -456,6 +504,176 @@ func (e *Engine) handleFsBatch(events []fsEvent) error {
 		}
 	}
 	return nil
+}
+
+// handleWatcherOverflow rebuilds watcher work from the live tree after the
+// watcher's bounded coalescing buffer hit its limit. It queues writes for
+// new/changed files and removes for tracked paths that vanished (highest
+// ancestor first, so a deleted folder is trashed once, not per child), then
+// feeds the synthetic batch through the normal local pipeline.
+func (e *Engine) handleWatcherOverflow() error {
+	base := e.contentRoot()
+	seen := make(map[string]bool)
+	// unknown holds paths whose on-disk state could not be inspected. The
+	// path itself and every tracked descendant are excluded from delete
+	// reconciliation: an unreadable subtree is not an empty subtree.
+	unknown := make(map[string]bool)
+	var events []fsEvent
+	stack := []string{""}
+	for len(stack) > 0 {
+		rel := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		absDir := toAbs(base, rel)
+		entries, err := readDirScan(absDir)
+		if err != nil {
+			if rel == "" || !isAbsentError(err) {
+				// Root disappearance is never proof that every tracked node
+				// was deleted; EACCES/EIO/ENOTCONN leave the subtree unknown.
+				unknown[rel] = true
+				continue
+			}
+			// The directory itself genuinely vanished during the walk. Let
+			// the highest-ancestor removal below cover its tracked subtree;
+			// the final liveness check in handleLocalDelete still guards a
+			// transient race.
+			delete(seen, rel)
+			continue
+		}
+		for _, entry := range entries {
+			abs := filepath.Join(absDir, entry.Name())
+			child, raw, st := toRelChecked(base, abs)
+			switch st {
+			case relNotUTF8:
+				e.reportNonUTF8(raw)
+				continue
+			case relOutside:
+				continue
+			}
+			if isInternalPath(child) || isTempFile(child) {
+				continue
+			}
+			kind, special := classifyLocalEntry(abs)
+			switch kind {
+			case entryDir:
+				seen[child] = true
+				row, err := e.db.NodeByPath(child)
+				if err != nil {
+					return err
+				}
+				if row == nil {
+					events = append(events, fsEvent{Path: abs, Op: "create"})
+				}
+				stack = append(stack, child)
+			case entryFile:
+				seen[child] = true
+				row, err := e.db.NodeByPath(child)
+				if err != nil {
+					return err
+				}
+				// A download in progress owns this content; do not queue a
+				// partial local file back as an upload.
+				if row != nil && row.SyncState == db.StateDownloading {
+					continue
+				}
+				if row == nil || row.SyncState == db.StateDirty ||
+					row.SyncState == db.StateUploading || localContentDiverged(row, abs) {
+					events = append(events, fsEvent{Path: abs, Op: "write"})
+				}
+			case entrySpecial:
+				if special != "" {
+					e.reportSpecial(child, special)
+				}
+			case entryUnknown:
+				// Listed by read_dir but unstatable for a non-ENOENT reason:
+				// neither the entry nor its subtree is provably gone.
+				unknown[child] = true
+				delete(seen, child)
+			case entryMissing:
+				// Vanished between read_dir and lstat; not seen, so the row
+				// reconciliation below (with its final re-check) decides.
+			}
+		}
+	}
+	rows, err := e.db.AllNodes()
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, row := range rows {
+		if seen[row.LocalPath] {
+			continue
+		}
+		// A download in progress is not a user deletion: its file is
+		// legitimately absent right now.
+		if row.SyncState == db.StateDownloading {
+			continue
+		}
+		if pathOrAncestorIn(unknown, row.LocalPath) {
+			continue
+		}
+		kind, special := classifyLocalEntry(e.contentPath(row.LocalPath))
+		switch kind {
+		case entryMissing:
+			missing = append(missing, row.LocalPath)
+		case entrySpecial:
+			if special != "" {
+				e.reportSpecial(row.LocalPath, special)
+			}
+		case entryUnknown:
+			// Unstatable right now: suppression is the conservative answer.
+		}
+	}
+	slices.SortFunc(missing, func(a, b string) int {
+		da, dbn := strings.Count(a, "/"), strings.Count(b, "/")
+		if da != dbn {
+			return da - dbn
+		}
+		return strings.Compare(a, b)
+	})
+	covered := make(map[string]bool)
+	for _, rel := range missing {
+		ancestorMissing := false
+		for p := rel; ; {
+			i := strings.LastIndex(p, "/")
+			if i < 0 {
+				break
+			}
+			p = p[:i]
+			if covered[p] {
+				ancestorMissing = true
+				break
+			}
+		}
+		if ancestorMissing {
+			continue
+		}
+		covered[rel] = true
+		events = append(events, fsEvent{Path: toAbs(base, rel), Op: "remove"})
+	}
+	slices.SortStableFunc(events, func(a, b fsEvent) int { return strings.Compare(a.Path, b.Path) })
+	return e.handleFsBatch(events)
+}
+
+// pathOrAncestorIn reports whether rel itself, or any directory above it, is
+// in set. It is used to suppress delete reconciliation beneath a path whose
+// contents could not be inspected (unreadable directory, stat failure).
+func pathOrAncestorIn(set map[string]bool, rel string) bool {
+	if len(set) == 0 {
+		return false
+	}
+	if set[""] {
+		return true
+	}
+	for p := rel; ; {
+		if set[p] {
+			return true
+		}
+		i := strings.LastIndex(p, "/")
+		if i < 0 {
+			return false
+		}
+		p = p[:i]
+	}
 }
 
 func filterEventsUnder(root string, events []fsEvent, old, prefix string) []fsEvent {
@@ -857,10 +1075,13 @@ func (e *Engine) sweepNewDir(rel string, seen map[string]bool, queue *[]queueIte
 		case entryFile:
 			seen[childRel] = true
 			*queue = append(*queue, queueItem{childRel, false})
-		case entryMissing:
+		case entrySpecial:
 			if special != "" {
 				e.reportSpecial(childRel, special)
 			}
+		case entryMissing, entryUnknown:
+			// Gone since read_dir, or unstatable for a non-ENOENT reason:
+			// nothing safe to queue in either direction.
 		}
 	}
 }
@@ -876,13 +1097,14 @@ func (e *Engine) upsertLocalFile(rel string) error {
 	kind, special := classifyLocalEntry(abs)
 	switch kind {
 	case entryFile:
-	case entryMissing:
+	case entrySpecial:
 		if special != "" {
 			e.reportSpecial(rel, special)
 			return nil
 		}
 		return nil
 	default:
+		// Missing or unstatable (unknown): never hash or delete from here.
 		return nil
 	}
 	fi, err := os.Stat(abs)
@@ -1223,6 +1445,10 @@ func (e *Engine) uploadRow(rel string, row *db.NodeRow) error {
 		f.Close()
 	}
 	params := uploadParams(row, abs)
+	uploadedSHA := ""
+	if row.SHA1 != nil {
+		uploadedSHA = *row.SHA1
+	}
 	if err := e.db.SetSyncState(rel, db.StateUploading); err != nil {
 		return err
 	}
@@ -1232,7 +1458,7 @@ func (e *Engine) uploadRow(rel string, row *db.NodeRow) error {
 		return e.sidecar.Upload(ctx, params)
 	})
 	if failure == nil {
-		return e.finishUploadSuccess(rel, row, outcome)
+		return e.finishUploadSuccess(rel, row, uploadedSHA, outcome)
 	}
 	return e.handleUploadFailure(rel, row, failure)
 }
@@ -1260,8 +1486,11 @@ func uploadParams(row *db.NodeRow, abs string) *sidecar.UploadParams {
 	return p
 }
 
-// finishUploadSuccess: the uploaded content IS the remote head now.
-func (e *Engine) finishUploadSuccess(rel string, row *db.NodeRow, done transferOutcome) error {
+// finishUploadSuccess: the uploaded content IS the remote head now. If newer
+// local bytes were queued while the transfer ran, the upload only establishes
+// the new baseline and the row stays dirty so the follow-up revision uploads
+// next (coalescing instead of clobbering).
+func (e *Engine) finishUploadSuccess(rel string, row *db.NodeRow, uploadedSHA string, done transferOutcome) error {
 	current, err := e.db.NodeByPath(rel)
 	if err != nil {
 		return err
@@ -1272,11 +1501,27 @@ func (e *Engine) finishUploadSuccess(rel string, row *db.NodeRow, done transferO
 	if done.nodeUID != nil {
 		current.NodeUID = *done.nodeUID
 	}
-	current.SyncState = db.StateSynced
-	current.SyncedSHA1 = current.SHA1
+	if uploadedSHA == "" && current.SHA1 != nil {
+		uploadedSHA = *current.SHA1
+	}
+	if uploadedSHA != "" && current.SHA1 != nil && *current.SHA1 != uploadedSHA {
+		// A newer local revision reached the row mid-transfer: keep it pending.
+		sha := uploadedSHA
+		current.SyncedSHA1 = &sha
+		current.SyncState = db.StateDirty
+	} else {
+		current.SyncState = db.StateSynced
+		if uploadedSHA != "" {
+			sha := uploadedSHA
+			current.SyncedSHA1 = &sha
+		} else {
+			current.SyncedSHA1 = current.SHA1
+		}
+	}
 	if err := e.db.UpsertNode(current); err != nil {
 		return err
 	}
+	e.rememberOwnUploadHead(current.NodeUID, uploadedSHA)
 	if err := e.clearUploadBlocks(rel); err != nil {
 		return err
 	}
@@ -1707,11 +1952,11 @@ func (e *Engine) handleLocalDelete(rel string) error {
 	if row == nil {
 		return nil // delete of unknown local item
 	}
-	delete(e.fileIDs, rel)
 	if row.SyncState != db.StateSynced {
 		// Never confirmed synced → local removal only (F3.1). An inbound
 		// overwrite-rename owns this path.
 		if !renameInbound {
+			delete(e.fileIDs, rel)
 			if err := e.db.RemoveNode(rel); err != nil {
 				return err
 			}
@@ -1722,6 +1967,19 @@ func (e *Engine) handleLocalDelete(rel string) error {
 		}
 		return nil
 	}
+	// Final liveness check immediately before the durable tombstone: only an
+	// ENOENT seen now may authorize a remote trash. A path that reappeared
+	// (delete/create race) or a stat that failed for any other reason
+	// (EACCES/EIO/ENOTCONN/...) cancels this delete; the next watcher or
+	// reconciliation pass re-evaluates from fresh evidence.
+	if _, err := lstatDelete(e.contentPath(rel)); err == nil {
+		e.log.Printf("%s: delete suppressed: path is present at the final liveness check", rel)
+		return nil
+	} else if !isAbsentError(err) {
+		e.log.Printf("%s: delete suppressed: final liveness check failed: %v", rel, err)
+		return nil
+	}
+	delete(e.fileIDs, rel)
 	// Durable tombstone first; drained immediately if running (F3.4).
 	if err := e.db.AddTombstone(&db.Tombstone{
 		LocalPath: rel,
@@ -1993,6 +2251,12 @@ func (e *Engine) applyNodeUpsert(uid string) error {
 	if err != nil {
 		return err
 	}
+	// A delayed echo of our own earlier upload must not be mistaken for a
+	// remote edit. When the row already holds a newer own head (or a pending
+	// revision based on it), keep the local state untouched.
+	if !node.IsFolder() && node.SHA1 != nil && e.staleOwnHead(uid, existing, *node.SHA1) {
+		return nil
+	}
 	relocating := existing != nil && existing.LocalPath != rel
 	// Never overwrite whatever already lives at the destination (F7).
 	if err := e.clearRemotePath(node, rel, relocating); err != nil {
@@ -2022,17 +2286,36 @@ func (e *Engine) applyNodeUpsert(uid string) error {
 		return nil
 	}
 
+	kind, _ := classifyLocalEntry(abs)
+	rowAt, err := e.db.NodeByPath(rel)
+	if err != nil {
+		return err
+	}
+	// The remote head equals the baseline this row last synced. Any on-disk
+	// difference is therefore a local edit, not a remote change: preserve the
+	// bytes (never rename/download over them) and let the follow-up revision
+	// upload. This is the self-echo path (the event names a head this engine
+	// just uploaded) as well as an unchanged remote re-report.
+	if rowAt != nil && node.SHA1 != nil && strEq(rowAt.SyncedSHA1, node.SHA1) {
+		switch {
+		case kind == entryFile && localContentDiverged(rowAt, e.contentPath(rel)):
+			if rowAt.SyncState == db.StateDirty || rowAt.SyncState == db.StateUploading {
+				return nil // newer bytes are already queued/in flight
+			}
+			return e.upsertLocalFile(rel)
+		case kind == entryFile:
+			return nil // already current
+		case kind == entryMissing:
+			// Fall through; a matching later refresh/retry owns rehydration.
+		}
+	}
 	// File: keep-both whenever the local copy carries content the remote
 	// doesn't know about (F7).
-	if kind, _ := classifyLocalEntry(abs); kind == entryFile {
-		row, err := e.db.NodeByPath(rel)
-		if err != nil {
-			return err
-		}
-		diverged := row == nil // untracked local file in the way
-		if row != nil {
-			diverged = row.SyncState != db.StateSynced ||
-				localContentDiverged(row, e.contentPath(rel))
+	if kind == entryFile {
+		diverged := rowAt == nil // untracked local file in the way
+		if rowAt != nil {
+			diverged = rowAt.SyncState != db.StateSynced ||
+				localContentDiverged(rowAt, e.contentPath(rel))
 		}
 		if diverged {
 			conflicted, err := renameForConflict(e.db, e.contentRoot(), rel)
@@ -2060,6 +2343,70 @@ func strEq(a, b *string) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// maxOwnUploadHeads bounds the per-node echo history kept in memory. Events
+// are delivered in order, so only the most recent handful can still arrive as
+// a delayed echo; older entries are never needed.
+const maxOwnUploadHeads = 8
+
+// rememberOwnUploadHead records that this engine uploaded content with sha as
+// the head of uid. Called only after a successful upload.
+func (e *Engine) rememberOwnUploadHead(uid, sha string) {
+	if uid == "" || sha == "" {
+		return
+	}
+	heads := e.selfHeads[uid]
+	for i, head := range heads {
+		if head == sha {
+			heads = append(heads[:i], heads[i+1:]...)
+			break
+		}
+	}
+	heads = append(heads, sha)
+	if len(heads) > maxOwnUploadHeads {
+		heads = heads[len(heads)-maxOwnUploadHeads:]
+	}
+	e.selfHeads[uid] = heads
+}
+
+// ownUploadHeadIndex returns the position of sha in uid's upload history
+// (higher is newer), or -1 when this engine did not upload it.
+func (e *Engine) ownUploadHeadIndex(uid, sha string) int {
+	if sha == "" {
+		return -1
+	}
+	for i, head := range e.selfHeads[uid] {
+		if head == sha {
+			return i
+		}
+	}
+	return -1
+}
+
+// staleOwnHead reports whether remoteSHA is a delayed echo of an upload this
+// engine already superseded. A row that is dirty/uploading holds newer local
+// bytes based on an own head, and a synced row whose SyncedSHA1 is a newer own
+// head has already moved past the echoed revision. In both cases the remote
+// event must not trigger a conflict rename or a self-download.
+func (e *Engine) staleOwnHead(uid string, row *db.NodeRow, remoteSHA string) bool {
+	if row == nil || row.NodeUID != uid {
+		return false
+	}
+	remoteIdx := e.ownUploadHeadIndex(uid, remoteSHA)
+	if remoteIdx < 0 {
+		return false
+	}
+	if row.SyncedSHA1 != nil {
+		if syncedIdx := e.ownUploadHeadIndex(uid, *row.SyncedSHA1); syncedIdx >= 0 && remoteIdx < syncedIdx {
+			return true
+		}
+	}
+	if (row.SyncState == db.StateDirty || row.SyncState == db.StateUploading) &&
+		row.SHA1 != nil && *row.SHA1 != remoteSHA {
+		return true
+	}
+	return false
 }
 
 // clearRemotePath frees rel for an incoming remote node, renaming any

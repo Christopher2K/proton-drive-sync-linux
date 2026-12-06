@@ -1,0 +1,31 @@
+{
+  "format": "pds-fixture/v1",
+  "kind": "root-key-vectors",
+  "description": "Per-root state keys must be identical in the Go and Rust engines. The key is the Rust std DefaultHasher (SipHash-1-3, zero keys) over std::path::Path::hash, formatted as 16 lowercase hex digits (%016x). Path::hash normalizes redundant separators and interior CurDir components but keeps ParentDir and a leading CurDir.",
+  "algorithm": "rust-std-DefaultHasher-siphash13-path",
+  "app_dir": "proton-drive-sync",
+  "roots_component": "roots",
+  "state_dir_template": "$XDG_DATA_HOME/proton-drive-sync/roots/<key>",
+  "state_entries": ["state.db", "backing/", "root"],
+  "source": "engine-go/internal/mode/mode.go RootKey",
+  "vectors": [
+    {"path": "/home/u/ProtonDrive", "key": "97dff4495a22e28a"},
+    {"path": "/home/u/Other", "key": "49443a311f0c6e9f"},
+    {"path": "/tmp/some-root", "key": "9a5ef5e02f90ead6"},
+    {"path": "/home/u/ProtonDrive/", "key": "97dff4495a22e28a"},
+    {"path": "/a/b", "key": "e5f5d81d1bcc96f1"},
+    {"path": "/a//b", "key": "e5f5d81d1bcc96f1"},
+    {"path": "a/b", "key": "e5f5d81d1bcc96f1"},
+    {"path": "a//b", "key": "e5f5d81d1bcc96f1"},
+    {"path": "/a/./b", "key": "e5f5d81d1bcc96f1"},
+    {"path": "/a/b/", "key": "e5f5d81d1bcc96f1"},
+    {"path": "", "key": "bd60acb658c79e45"},
+    {"path": "/", "key": "bd60acb658c79e45"},
+    {"path": "./a", "key": "d9127419e9f03fd2"},
+    {"path": "/a/../b", "key": "2eac7dba4791980a"},
+    {"path": "üñî/héllo", "key": "3b10c7e7efc63398"},
+    {"path": "/very/deeply/nested/path/that/is/quite/long/over/siphash/block/size/128/bytes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "key": "26f4234d0e862cf6"},
+    {"path": "a", "key": "5efaa56e1b6d9df7"},
+    {"path": "a/", "key": "5efaa56e1b6d9df7"}
+  ]
+}

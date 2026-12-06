@@ -3,7 +3,7 @@
 //! The NSH shell needs two native answers before it opens a window: whether
 //! this process was started minimized (the login entry), and which sync
 //! folder an upgraded installation is already using. Both live in the shell
-//! platform layer, not in the Go engine:
+//! platform layer, not in the sync engine:
 //!
 //! - `--minimized` is the current XDG autostart argument.
 //! - `--mygo-opened-at-login` is the argument written by the MyGo shell's

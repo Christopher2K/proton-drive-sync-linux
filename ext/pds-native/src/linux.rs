@@ -14,7 +14,7 @@
 //!   `inode/mount-point`, which usually has no handler.
 //!
 //! Browser URLs are deliberately not opened here: NSH's `openUrl` owns that
-//! handoff. The Node sidecar remains the Go engine's child.
+//! handoff. The Node sidecar remains the engine's child.
 
 use std::{
     env,

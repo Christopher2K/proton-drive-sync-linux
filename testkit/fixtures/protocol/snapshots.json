@@ -1,0 +1,226 @@
+{
+  "format": "pds-fixture/v1",
+  "kind": "protocol-snapshots",
+  "description": "Representative protocol-v1 Snapshots. Snapshot sections are replace-only and always present; status is absent until the first real Status. All counts, bytes, and seq are decimal strings; cache_cap is null for unlimited. go.roundtrip means decode then marshal reproduces the same JSON value. pds_native.absent uses dotted paths.",
+  "cases": [
+    {
+      "name": "initial-no-status",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"0\",\"phase\":\"starting\",\"auth\":{\"state\":\"unknown\",\"email\":null,\"login_url\":null,\"user_code\":null,\"error\":null},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":false,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "0",
+          "phase": "starting",
+          "auth": {"state": "unknown", "email": null, "login_url": null, "user_code": null, "error": null},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": ["status"]
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "0",
+          "phase": "starting",
+          "auth": {"state": "unknown"},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false}
+        },
+        "absent": ["status", "auth.email", "auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    },
+    {
+      "name": "explicit-null-status-input",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"0\",\"phase\":\"starting\",\"auth\":{\"state\":\"unknown\",\"email\":null,\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":null,\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":false,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": false,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "0",
+          "phase": "starting",
+          "auth": {"state": "unknown", "email": null, "login_url": null, "user_code": null, "error": null},
+          "status": null,
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": []
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "0",
+          "phase": "starting",
+          "auth": {"state": "unknown"},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false}
+        },
+        "absent": ["status", "auth.email", "auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    },
+    {
+      "name": "running-unlimited-cache",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"812\",\"phase\":\"running\",\"auth\":{\"state\":\"signed_in\",\"email\":\"a@b.c\",\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"running\",\"mode\":\"placeholders\",\"cache_cap\":null,\"cache_used\":\"10737418240\",\"synced_nodes\":\"3\",\"dirty_nodes\":\"0\",\"queued_tombstones\":\"0\",\"errored_nodes\":\"1\",\"conflicted_nodes\":\"2\",\"needs_sign_in\":false,\"sidecar_unavailable\":false},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":true,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "812",
+          "phase": "running",
+          "auth": {"state": "signed_in", "email": "a@b.c", "login_url": null, "user_code": null, "error": null},
+          "status": {"state": "running", "mode": "placeholders", "cache_cap": null, "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": true, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": []
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "812",
+          "phase": "running",
+          "auth": {"state": "signed_in", "email": "a@b.c"},
+          "status": {"state": "running", "mode": "placeholders", "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": true, "layout_migrated": false}
+        },
+        "absent": ["status.cache_cap", "auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    },
+    {
+      "name": "running-capped-cache-max-u64",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"813\",\"phase\":\"running\",\"auth\":{\"state\":\"signed_in\",\"email\":\"a@b.c\",\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"running\",\"mode\":\"mirror\",\"cache_cap\":\"18446744073709551615\",\"cache_used\":\"12345678901234567890\",\"synced_nodes\":\"9007199254740993\",\"dirty_nodes\":\"0\",\"queued_tombstones\":\"0\",\"errored_nodes\":\"0\",\"conflicted_nodes\":\"0\",\"needs_sign_in\":false,\"sidecar_unavailable\":false},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":true,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "813",
+          "phase": "running",
+          "auth": {"state": "signed_in", "email": "a@b.c", "login_url": null, "user_code": null, "error": null},
+          "status": {"state": "running", "mode": "mirror", "cache_cap": "18446744073709551615", "cache_used": "12345678901234567890", "synced_nodes": "9007199254740993", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "0", "conflicted_nodes": "0", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": true, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": []
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "813",
+          "phase": "running",
+          "auth": {"state": "signed_in", "email": "a@b.c"},
+          "status": {"state": "running", "mode": "mirror", "cache_cap": "18446744073709551615", "cache_used": "12345678901234567890", "synced_nodes": "9007199254740993", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "0", "conflicted_nodes": "0", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": true, "layout_migrated": false}
+        },
+        "absent": ["auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    },
+    {
+      "name": "login-pending",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"4\",\"phase\":\"login\",\"auth\":{\"state\":\"login_pending\",\"email\":null,\"login_url\":\"https://account.proton.me/desktop/login?app=drive\",\"user_code\":\"ABCD-EFGH\",\"error\":null},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":false,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "4",
+          "phase": "login",
+          "auth": {"state": "login_pending", "email": null, "login_url": "https://account.proton.me/desktop/login?app=drive", "user_code": "ABCD-EFGH", "error": null},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": ["status"]
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "4",
+          "phase": "login",
+          "auth": {"state": "login_pending", "login_url": "https://account.proton.me/desktop/login?app=drive", "user_code": "ABCD-EFGH"},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false}
+        },
+        "absent": ["status", "auth.email", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    },
+    {
+      "name": "failed-with-notices",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"9\",\"phase\":\"failed\",\"auth\":{\"state\":\"signed_out\",\"email\":null,\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"guard-paused\",\"mode\":\"mirror\",\"cache_cap\":\"10737418240\",\"cache_used\":\"0\",\"synced_nodes\":\"4\",\"dirty_nodes\":\"0\",\"queued_tombstones\":\"6\",\"errored_nodes\":\"0\",\"conflicted_nodes\":\"1\",\"needs_sign_in\":false,\"sidecar_unavailable\":true},\"inbox\":{\"conflicts\":[\"Docs/conflict.txt\"],\"errored\":[{\"path\":\"Docs/bad.txt\",\"error\":\"upload failed\"}]},\"lifecycle\":{\"engine_started\":false,\"layout_migrated\":true,\"mount_error\":\"FUSE is not available\",\"fatal\":\"sidecar unavailable\"}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "9",
+          "phase": "failed",
+          "auth": {"state": "signed_out", "email": null, "login_url": null, "user_code": null, "error": null},
+          "status": {"state": "guard-paused", "mode": "mirror", "cache_cap": "10737418240", "cache_used": "0", "synced_nodes": "4", "dirty_nodes": "0", "queued_tombstones": "6", "errored_nodes": "0", "conflicted_nodes": "1", "needs_sign_in": false, "sidecar_unavailable": true},
+          "inbox": {"conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}]},
+          "lifecycle": {"engine_started": false, "layout_migrated": true, "mount_error": "FUSE is not available", "fatal": "sidecar unavailable"}
+        },
+        "absent": []
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "9",
+          "phase": "failed",
+          "auth": {"state": "signed_out"},
+          "status": {"state": "guard-paused", "mode": "mirror", "cache_cap": "10737418240", "cache_used": "0", "synced_nodes": "4", "dirty_nodes": "0", "queued_tombstones": "6", "errored_nodes": "0", "conflicted_nodes": "1", "needs_sign_in": false, "sidecar_unavailable": true},
+          "inbox": {"conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}]},
+          "lifecycle": {"engine_started": false, "layout_migrated": true, "mount_error": "FUSE is not available", "fatal": "sidecar unavailable"}
+        },
+        "absent": ["auth.email", "auth.login_url", "auth.user_code", "auth.error"]
+      }
+    },
+    {
+      "name": "stopped-all-zero-strings",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"10\",\"phase\":\"stopped\",\"auth\":{\"state\":\"signed_out\",\"email\":null,\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"paused\",\"mode\":\"mirror\",\"cache_cap\":null,\"cache_used\":\"0\",\"synced_nodes\":\"0\",\"dirty_nodes\":\"0\",\"queued_tombstones\":\"0\",\"errored_nodes\":\"0\",\"conflicted_nodes\":\"0\",\"needs_sign_in\":false,\"sidecar_unavailable\":false},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":false,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "go": {
+        "roundtrip": true,
+        "expect": {
+          "update": "Snapshot",
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "10",
+          "phase": "stopped",
+          "auth": {"state": "signed_out", "email": null, "login_url": null, "user_code": null, "error": null},
+          "status": {"state": "paused", "mode": "mirror", "cache_cap": null, "cache_used": "0", "synced_nodes": "0", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "0", "conflicted_nodes": "0", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false, "mount_error": null, "fatal": null}
+        },
+        "absent": []
+      },
+      "pds_native": {
+        "expect": {
+          "protocol": 1,
+          "instance": "fixture-instance",
+          "seq": "10",
+          "phase": "stopped",
+          "auth": {"state": "signed_out"},
+          "status": {"state": "paused", "mode": "mirror", "cache_used": "0", "synced_nodes": "0", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "0", "conflicted_nodes": "0", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": []},
+          "lifecycle": {"engine_started": false, "layout_migrated": false}
+        },
+        "absent": ["status.cache_cap", "auth.email", "auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]
+      }
+    }
+  ]
+}

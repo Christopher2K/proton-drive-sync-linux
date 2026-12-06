@@ -34,7 +34,7 @@ pub enum EngineEventName {
 
 #[module]
 impl Engine {
-    /// Starts the Go sync engine for `root` and `socket`, replacing nothing.
+    /// Starts the sync engine for `root` and `socket`, replacing nothing.
     ///
     /// The engine executable is resolved from `PDS_ENGINE_BIN` or next to the
     /// app. `root` defaults to `$PDS_SYNC_ROOT` or `~/ProtonDrive`; `socket`

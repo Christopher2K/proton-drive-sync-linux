@@ -58,6 +58,44 @@ jobs:
       - name: Actionlint workflows
         run: exec "$RUNNER_TEMP/actionlint"
 
+  # Rust sync engine (engine-rs, binary pds-engine) during the Rust/Go
+  # coexistence window. Rust is the packaged default; this leg only proves
+  # the Rust implementation builds cleanly and passes its own battery.
+  #
+  # Kernel-FUSE tests skip themselves when /dev/fuse or fusermount3 is
+  # unavailable, so no privileged setup is needed here.
+  engine-rs:
+    name: Rust engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine-rs/target
+          key: ${{ runner.os }}-${{ runner.arch }}-engine-rs-${{ hashFiles('engine-rs/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-engine-rs-
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path engine-rs/Cargo.toml --check
+
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path engine-rs/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust engine tests
+        run: cargo test --locked --manifest-path engine-rs/Cargo.toml
+
   tests:
     name: devenv tests
     runs-on: ubuntu-24.04
@@ -136,8 +174,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install Rust
+      - name: Install Rust (with the musl target for the release engine)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
 
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
@@ -148,7 +188,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config \
+            build-essential pkg-config musl-tools \
             libglib2.0-dev libjson-glib-dev \
             libgtk-4-dev libwebkitgtk-6.0-dev \
             desktop-file-utils appstream
@@ -161,7 +201,8 @@ jobs:
             ~/.cargo/git
             target
             .nsh/rust/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock') }}
+            engine-rs/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock', 'engine-rs/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-
 
@@ -194,24 +235,44 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
 
-      - name: Build the Go engine
+      - name: Build the Go engine (rollback)
         run: |
           mkdir -p build
           CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
             -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
+          test -x build/pds-engine-go
+          build/pds-engine-go --help >/dev/null 2>&1
+          echo "Go engine smoke ok"
+
+      # Release/staging uses a statically linked musl engine: the GNU build
+      # from the Nix devenv carries a /nix/store interpreter and cannot run
+      # on a clean Ubuntu after dpkg -i. The same script is used by the
+      # release workflow and local Nix checkouts.
+      - name: Build the portable Rust engine (static musl, packaged default)
+        run: |
+          ./scripts/build-engine-rs-musl.sh --output build/pds-engine
+          test -x build/pds-engine
+          build/pds-engine --help >/dev/null 2>&1
+          echo "Portable Rust engine smoke ok"
 
       - name: Package and stage the NSH app
         run: |
           nsh package --target linux -o "$RUNNER_TEMP/nsh-package" .
           ./packaging/linux/stage-nsh.sh \
-            "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
-            build/pds-engine-go \
-            sidecar \
-            staging
+            --package "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
+            --sidecar sidecar \
+            --staging staging \
+            --engine build/pds-engine \
+            --engine-go build/pds-engine-go
+          # The packaged launcher must default to Rust; Go stays explicit-only.
+          grep -qF "PDS_ENGINE_BIN:=\$app_dir/pds-engine}" \
+            staging/bin/proton-drive-sync
           ./packaging/linux/check-staging.sh staging
+          ./packaging/linux/smoke-staging.sh staging
 
       - name: Validate the nfpm config
         run: |
+          sudo apt-get install -y --no-install-recommends rpm
           curl -fsSL -o /tmp/nfpm.tar.gz \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
           tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
@@ -220,5 +281,6 @@ jobs:
             --config packaging/nfpm.yaml --packager deb --target dist/
           PDS_VERSION=0.0.0 PDS_ARCH=amd64 /tmp/nfpm package \
             --config packaging/nfpm.yaml --packager rpm --target dist/
-          dpkg-deb -c dist/proton-drive-sync_0.0.0_amd64.deb >/dev/null
+          dpkg-deb -c dist/*.deb >/dev/null
+          ./packaging/linux/check-package.sh dist/*.deb dist/*.rpm
           ls -l dist

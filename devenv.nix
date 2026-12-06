@@ -95,6 +95,12 @@ in
       (cd "$DEVENV_ROOT/engine-go" && go vet ./... && go test ./... -short)
     '';
 
+    # Rust engine leg: formatting, lints, and the unit/integration battery.
+    # Kernel-FUSE tests self-skip when /dev/fuse or fusermount3 is missing.
+    engine-rs-test.exec = ''
+      (cd "$DEVENV_ROOT/engine-rs" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets)
+    '';
+
     sidecar-install.exec = ''
       cd "$DEVENV_ROOT/sidecar" && npm ci
     '';
@@ -119,12 +125,14 @@ in
     '';
   };
 
-  # `devenv test` — used locally and by CI. Runs the Go engine leg, the
-  # sidecar typecheck/tests, the NSH application checks/tests, and the native
-  # adapter's Rust formatting/compile checks in the pinned environment.
+  # `devenv test` — used locally and by CI. Runs the Go and Rust engine legs,
+  # sidecar checks, the differential testkit, NSH checks/tests, and native
+  # formatting/compile checks in the pinned environment.
   enterTest = ''
     (cd engine-go && go vet ./... && go test ./... -short)
+    (cd engine-rs && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets)
     (cd sidecar && npm ci --no-audit --no-fund && npm run typecheck && npm test)
+    bun test testkit/test
     nsh check
     nsh test
     (cd ext/pds-native && cargo fmt --check && cargo check --all-targets)

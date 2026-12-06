@@ -1,0 +1,106 @@
+{
+  "format": "pds-fixture/v1",
+  "kind": "state-schema",
+  "description": "Logical SQLite schema shared by the Go engine and the future Rust engine. Both implementations must be able to open the same state.db, apply the same additive migrations in order, and read the same meta keys. This is a contract description, not a byte dump: constraints and defaults are semantically equivalent to engine-go/internal/db/db.go.",
+  "source": "engine-go/internal/db/db.go",
+  "pragmas": [
+    {"name": "journal_mode", "value": "WAL"},
+    {"name": "busy_timeout", "value": 5000}
+  ],
+  "node_kinds": ["file", "folder"],
+  "sync_states": ["synced", "dirty", "uploading", "downloading"],
+  "transfer_kinds": ["upload", "download"],
+  "tables": [
+    {
+      "name": "nodes",
+      "primary_key": ["local_path"],
+      "unique": [["node_uid"]],
+      "checks": [
+        {"column": "kind", "values": ["file", "folder"]},
+        {"column": "sync_state", "values": ["synced", "dirty", "uploading", "downloading"]}
+      ],
+      "columns": [
+        {"name": "local_path", "type": "TEXT", "not_null": false, "pk": true, "default": null},
+        {"name": "node_uid", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "parent_uid", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "name", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "kind", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "size", "type": "INTEGER", "not_null": false, "pk": false, "default": null},
+        {"name": "sha1", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "mtime", "type": "INTEGER", "not_null": false, "pk": false, "default": null},
+        {"name": "mode", "type": "INTEGER", "not_null": false, "pk": false, "default": null},
+        {"name": "sync_state", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "pinned", "type": "INTEGER", "not_null": true, "pk": false, "default": "0"},
+        {"name": "synced_sha1", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "retry_count", "type": "INTEGER", "not_null": true, "pk": false, "default": "0"},
+        {"name": "last_error", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "remote_conflicted", "type": "INTEGER", "not_null": true, "pk": false, "default": "0"}
+      ]
+    },
+    {
+      "name": "tombstones",
+      "primary_key": ["local_path"],
+      "unique": [],
+      "checks": [],
+      "columns": [
+        {"name": "local_path", "type": "TEXT", "not_null": false, "pk": true, "default": null},
+        {"name": "node_uid", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "deleted_at", "type": "INTEGER", "not_null": true, "pk": false, "default": null}
+      ]
+    },
+    {
+      "name": "transfers",
+      "primary_key": ["transfer_id"],
+      "unique": [],
+      "checks": [
+        {"column": "kind", "values": ["upload", "download"]}
+      ],
+      "columns": [
+        {"name": "transfer_id", "type": "TEXT", "not_null": false, "pk": true, "default": null},
+        {"name": "kind", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "local_path", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "node_uid", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "bytes", "type": "INTEGER", "not_null": true, "pk": false, "default": "0"},
+        {"name": "total", "type": "INTEGER", "not_null": false, "pk": false, "default": null},
+        {"name": "state", "type": "TEXT", "not_null": true, "pk": false, "default": null},
+        {"name": "error", "type": "TEXT", "not_null": false, "pk": false, "default": null},
+        {"name": "updated_at", "type": "INTEGER", "not_null": true, "pk": false, "default": null}
+      ]
+    },
+    {
+      "name": "event_cursor",
+      "primary_key": ["scope_id"],
+      "unique": [],
+      "checks": [],
+      "columns": [
+        {"name": "scope_id", "type": "TEXT", "not_null": false, "pk": true, "default": null},
+        {"name": "event_id", "type": "TEXT", "not_null": true, "pk": false, "default": null}
+      ]
+    },
+    {
+      "name": "meta",
+      "primary_key": ["key"],
+      "unique": [],
+      "checks": [],
+      "columns": [
+        {"name": "key", "type": "TEXT", "not_null": false, "pk": true, "default": null},
+        {"name": "value", "type": "TEXT", "not_null": true, "pk": false, "default": null}
+      ]
+    }
+  ],
+  "migrations": [
+    {"order": 1, "table": "nodes", "column": "synced_sha1", "ddl": "ALTER TABLE nodes ADD COLUMN synced_sha1 TEXT"},
+    {"order": 2, "table": "nodes", "column": "retry_count", "ddl": "ALTER TABLE nodes ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"},
+    {"order": 3, "table": "nodes", "column": "last_error", "ddl": "ALTER TABLE nodes ADD COLUMN last_error TEXT"},
+    {"order": 4, "table": "nodes", "column": "remote_conflicted", "ddl": "ALTER TABLE nodes ADD COLUMN remote_conflicted INTEGER NOT NULL DEFAULT 0"},
+    {"order": 5, "table": "nodes", "column": "mode", "ddl": "ALTER TABLE nodes ADD COLUMN mode INTEGER"}
+  ],
+  "meta_keys": [
+    {"key": "sync_mode", "values": ["mirror", "placeholders"], "meaning": "Persisted per-root sync mode."},
+    {"key": "cache_cap_bytes", "values": ["<decimal byte count>", "unlimited"], "meaning": "Persisted backing-cache cap; unlimited disables eviction."},
+    {"key": "root_uid", "values": ["<drive root node uid>"], "meaning": "Remote root identity the local state was bootstrapped against."},
+    {"key": "initial_sync_done", "values": ["1"], "meaning": "First-run remote enumeration completed."},
+    {"key": "materialized_for_mirror", "values": ["mirror", "placeholders"], "meaning": "Direction-aware layout conversion marker."},
+    {"key": "guard_paused", "values": ["1"], "meaning": "Durable mass-deletion guard pause; requires explicit resume."}
+  ]
+}

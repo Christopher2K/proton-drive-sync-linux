@@ -1,13 +1,15 @@
 # pds-native
 
-Thin NSH 0.7.2 native bridge to the Go sync engine (`engine-go/`). This crate
-owns only the engine host and the small Linux gaps the NSH runtime does not
-cover: discovery/spawn, Unix-socket JSON lines, Hello and reconnect,
-generation/sequence envelopes, typed legacy commands, a bounded stderr tail,
-retries, graceful stop/reap, first-launch flags, the existing XDG settings
-file, XDG autostart, and FUSE-aware folder opening. Sync, auth, SQLite, FUSE,
-and the Node sidecar stay in the Go engine. Browser URLs stay with NSH's
-`openUrl`.
+Thin NSH 0.7.2 native bridge to the sync engine: the Rust `pds-engine`
+(`engine-rs/`, packaged default) or the Go `pds-engine-go` (`engine-go/`,
+one-release rollback). `PDS_ENGINE_BIN` selects the implementation. This crate
+owns only the engine host and the small
+Linux gaps the NSH runtime does not cover: discovery/spawn, Unix-socket JSON
+lines, Hello and reconnect, generation/sequence envelopes, typed legacy
+commands, a bounded stderr tail, retries, graceful stop/reap, first-launch
+flags, the existing XDG settings file, XDG autostart, and FUSE-aware folder
+opening. Sync, auth, SQLite, FUSE, and the Node sidecar stay in the engine
+process. Browser URLs stay with NSH's `openUrl`.
 
 ## TS contract
 
@@ -49,7 +51,7 @@ type EngineEvent = {
   kind: "starting" | "update" | "snapshot" | "stopped" | "retry" | "retryExhausted";
   starting?: { binary: string; source: string; root: string; socket: string };
   update?: EngineUpdate;   // legacy wire update, fields absent when not sent
-  snapshot?: Snapshot;     // Phase 0A authoritative snapshot
+  snapshot?: Snapshot;     // authoritative engine snapshot
   stop?: { reason: string; intentional: boolean; code: number | null;
            signal: string | null; stderr: string; error: string | null };
   retry?: { attempt: number; maxAttempts: number; delayMs: number; error: string | null };
@@ -211,15 +213,17 @@ absent desktop handler never blocks the UI.
 ## Supervisor behavior
 
 - `PDS_ENGINE_BIN` wins; otherwise the binary is discovered next to the app,
-  in development build directories, or on `PATH`.
+  in development build directories, or on `PATH`. In each location
+  `pds-engine` (Rust) is preferred over `pds-engine-go`; the packaged launcher
+  sets `PDS_ENGINE_BIN` to the Rust sibling, and Go remains available as the
+  explicit one-release rollback.
 - The child gets the full inherited environment plus explicit `--root` and
   `--socket` arguments.
 - Each spawn gets a new generation. The initial connect window is 3 seconds.
 - Hello is sent on every socket connect/reconnect. Reconnects reuse the same
   child; they never spawn a duplicate.
-- Phase 0A stamps every broadcast with `instance` and `seq`. A detected `seq`
-  gap sends Hello for a fresh per-client Snapshot; missed auth/status is never
-  inferred.
+- Every broadcast carries an `instance` and `seq`. A detected `seq` gap sends
+  Hello for a fresh per-client Snapshot; missed auth/status is never inferred.
 - A live socket is never unlinked. A stale socket is removed after a failed
   liveness probe.
 - Five unexpected-exit retries at 1/2/4/8/16 seconds. The budget resets only
@@ -231,12 +235,13 @@ absent desktop handler never blocks the UI.
   The thread that spawns also waits, so the safeguard tracks app death rather
   than a short-lived retry thread.
 
-## Phase 0A dependency
+## Protocol boundary
 
-`Hello`/`Snapshot` is the Phase 0A Go boundary. Until it lands, the bridge sends
-Hello (the legacy engine ignores it) and forwards the legacy push stream. When
-Phase 0A answers, Snapshot events appear on connect and after reconnects without
-a native-side protocol change.
+Both engine implementations answer `Hello` with an authoritative `Snapshot`
+and continue to emit the legacy push updates the reducers already consume. The
+bridge sends Hello on every connect/reconnect and forwards both shapes, so
+auth/status/inbox/lifecycle arrive either as Snapshot sections or as legacy
+updates without a native-side protocol change.
 
 ## Verification
 
@@ -252,4 +257,6 @@ cargo clippy --manifest-path ext/pds-native/Cargo.toml --all-targets -- -D warni
 The devenv provides Rust 1.99 and NSH 0.7.2. Tests compile a std-only fake
 engine from `tests/fixtures/fake_engine.rs` with `rustc` at test runtime.
 Startup and Linux tests inject temporary XDG paths directly; they never read or
-write the developer's real `~/.config`.
+write the developer's real `~/.config`. The ignored real-engine smoke accepts
+either binary through `PDS_REAL_ENGINE_BIN` and runs against an isolated root
+with a scripted sidecar, never a production account or state.

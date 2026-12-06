@@ -762,7 +762,7 @@ func TestStaleTransferTempsAreSweptOnStartup(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".pds-abc123.pds-part"), []byte("stale"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part"), []byte("stale"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(root, engine.StateDir, "state.db")
@@ -780,7 +780,7 @@ func TestStaleTransferTempsAreSweptOnStartup(t *testing.T) {
 	defer func() { h.Shutdown(); <-done; client.Close() }()
 	h.WaitForWatcher(10 * time.Second)
 	waitFor(t, func() bool { return fxExists(root, "hello.txt") })
-	if _, err := os.Stat(filepath.Join(root, ".pds-abc123.pds-part")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part")); !os.IsNotExist(err) {
 		t.Fatal("stale temp not swept")
 	}
 }

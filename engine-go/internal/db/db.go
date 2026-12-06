@@ -362,13 +362,16 @@ func (d *Db) SetPinned(localPath string, pinned bool) error {
 }
 
 // SetPinnedTree sets the pin flag for rel and every path under it
-// (folder pins).
+// (folder pins). The comparison is byte-exact on the `rel/` prefix so
+// case-differing siblings and names containing `%`, `_`, or `\` are not
+// affected (SQLite LIKE is case-insensitive and wildcard-sensitive).
 func (d *Db) SetPinnedTree(rel string, pinned bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	lower, upper := subtreeBounds(rel)
 	_, err := d.conn.Exec(
-		"UPDATE nodes SET pinned=? WHERE local_path=? OR local_path LIKE ? || '/%'",
-		pinned, rel, rel)
+		"UPDATE nodes SET pinned=? WHERE local_path=? OR (local_path >= ? AND local_path < ?)",
+		pinned, rel, lower, upper)
 	return err
 }
 
@@ -593,13 +596,43 @@ func (d *Db) ChildrenOfUID(nodeUID string) ([]*NodeRow, error) {
 		"SELECT "+nodeCols+" FROM nodes WHERE parent_uid=? ORDER BY local_path", nodeUID)
 }
 
-// NodesUnder returns all rows whose path matches a SQL LIKE pattern
-// (subtree removal).
+// NodesUnderRel returns every row strictly below rel (exact, case-sensitive
+// subtree). It uses a byte range on the primary-key text instead of LIKE:
+// with SQLite's default BINARY collation, [rel+"/", rel+"0") is exactly the
+// set of paths starting with rel+"/". Wildcards and case never leak into
+// delete/rekey/rename subtree selection.
+func (d *Db) NodesUnderRel(rel string) ([]*NodeRow, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.nodesUnderRelLocked(rel)
+}
+
+func (d *Db) nodesUnderRelLocked(rel string) ([]*NodeRow, error) {
+	lower, upper := subtreeBounds(rel)
+	return d.nodeQuery(
+		"SELECT "+nodeCols+" FROM nodes WHERE local_path >= ? AND local_path < ? ORDER BY local_path",
+		lower, upper)
+}
+
+// NodesUnder returns all rows below a legacy subtree pattern (`rel || '/%'`).
+// It decodes the literal prefix and delegates to NodesUnderRel; SQLite never
+// sees a LIKE, so `%`, `_`, `\`, and case are literal.
 func (d *Db) NodesUnder(likePattern string) ([]*NodeRow, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.nodeQuery(
-		"SELECT "+nodeCols+" FROM nodes WHERE local_path LIKE ? ORDER BY local_path", likePattern)
+	return d.nodesUnderRelLocked(subtreeRelFromPattern(likePattern))
+}
+
+func subtreeBounds(rel string) (string, string) {
+	return rel + "/", rel + "0"
+}
+
+// subtreeRelFromPattern recovers the literal directory from a legacy subtree
+// pattern. Callers only double '%' in the prefix and append "/%"; `_`, `\`,
+// and case are already literal.
+func subtreeRelFromPattern(pattern string) string {
+	escaped := strings.TrimSuffix(pattern, "/%")
+	return strings.ReplaceAll(escaped, "%%", "%")
 }
 
 // AllNodes returns every row, unordered (VFS snapshot publication).

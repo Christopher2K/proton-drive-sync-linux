@@ -1,7 +1,12 @@
 package db
 
 import (
+	"database/sql"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -284,7 +289,7 @@ func TestTombstonesTransfersCursorMeta(t *testing.T) {
 	}
 }
 
-// NodesUnder must match the subtree LIKE pattern used for subtree removal.
+// NodesUnder must match the subtree pattern used for subtree removal.
 func TestNodesUnder(t *testing.T) {
 	d := mustOpenMemory(t)
 	for _, p := range []string{"dir", "dir/a.txt", "dir/sub", "dir/sub/b.txt", "dirother/x"} {
@@ -302,6 +307,154 @@ func TestNodesUnder(t *testing.T) {
 			paths = append(paths, r.LocalPath)
 		}
 		t.Errorf("NodesUnder = %v, want the 3 dir/* rows", paths)
+	}
+}
+
+// Subtree queries must be literal, case-sensitive, and wildcard-safe: LIKE
+// treated `%`/`_` as wildcards and matched ASCII case-insensitively, so a
+// delete/rekey/rename of `dir` could touch `Dir`/`di_r`/`dirother` rows.
+func TestSubtreeQueriesAreLiteralAndCaseSensitive(t *testing.T) {
+	d := mustOpenMemory(t)
+	paths := []string{
+		"dir", "dir/a.txt", "dir/sub", "dir/sub/b.txt",
+		"Dir/a.txt", "DIR/a.txt", "di_r/a.txt", "dirother/x",
+		"100%/a.txt", "100x/a.txt", "100_/a.txt",
+		"back\\slash/a.txt", "backslash/a.txt",
+	}
+	for _, p := range paths {
+		if err := d.UpsertNode(row(p, "uid-"+p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(rel string, want ...string) {
+		t.Helper()
+		rows, err := d.NodesUnderRel(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(rows))
+		for _, r := range rows {
+			got = append(got, r.LocalPath)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("NodesUnderRel(%q) = %v, want %v", rel, got, want)
+		}
+	}
+	expect("dir", "dir/a.txt", "dir/sub", "dir/sub/b.txt")
+	expect("Dir", "Dir/a.txt")
+	expect("DIR", "DIR/a.txt")
+	expect("di_r", "di_r/a.txt")
+	expect("100%", "100%/a.txt")
+	expect("100_", "100_/a.txt")
+	expect("back\\slash", "back\\slash/a.txt")
+
+	// The compatibility wrapper decodes `%` doubling but never hands a
+	// wildcard pattern to SQLite.
+	for _, rel := range []string{"100%", "di_r", "dir"} {
+		rows, err := d.NodesUnder(likeUnder(rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct, _ := d.NodesUnderRel(rel)
+		if len(rows) != len(direct) {
+			t.Errorf("NodesUnder(likeUnder(%q)) = %d rows, direct = %d", rel, len(rows), len(direct))
+		}
+		for i := range rows {
+			if rows[i].LocalPath != direct[i].LocalPath {
+				t.Errorf("NodesUnder(likeUnder(%q))[%d] = %q, want %q",
+					rel, i, rows[i].LocalPath, direct[i].LocalPath)
+			}
+		}
+	}
+}
+
+func TestSubtreeDeleteAndRekeyLeaveLiteralSiblings(t *testing.T) {
+	d := mustOpenMemory(t)
+	for _, p := range []string{
+		"dir", "dir/a.txt", "dir/sub/b.txt",
+		"Dir/a.txt", "di_r/a.txt", "dirother/x",
+		"100%/file.txt", "100x/file.txt",
+	} {
+		if err := d.UpsertNode(row(p, "uid-"+p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Delete the rows a subtree delete would select for `dir`.
+	selected, err := d.NodesUnderRel("dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range selected {
+		if err := d.RemoveNode(r.LocalPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"dir/a.txt", "dir/sub/b.txt"} {
+		if r, _ := d.NodeByPath(p); r != nil {
+			t.Errorf("%s must be deleted", p)
+		}
+	}
+	for _, p := range []string{"dir", "Dir/a.txt", "di_r/a.txt", "dirother/x", "100%/file.txt", "100x/file.txt"} {
+		if r, _ := d.NodeByPath(p); r == nil {
+			t.Errorf("%s must be kept", p)
+		}
+	}
+
+	// Re-key the rows a folder rename would select for `Dir`.
+	moves := []Move{}
+	for _, r := range mustNodesUnderRel(t, d, "Dir") {
+		moved := *r
+		moved.LocalPath = strings.Replace(r.LocalPath, "Dir", "Moved", 1)
+		moves = append(moves, Move{Old: r.LocalPath, Row: &moved})
+	}
+	if err := d.Rekey(moves); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := d.NodeByPath("Dir/a.txt"); r != nil {
+		t.Error("Dir/a.txt must be re-keyed away")
+	}
+	if r, _ := d.NodeByPath("Moved/a.txt"); r == nil {
+		t.Error("Moved/a.txt must exist")
+	}
+	for _, p := range []string{"di_r/a.txt", "dirother/x", "100%/file.txt", "100x/file.txt"} {
+		if r, _ := d.NodeByPath(p); r == nil {
+			t.Errorf("%s must be kept", p)
+		}
+	}
+}
+
+func mustNodesUnderRel(t *testing.T, d *Db, rel string) []*NodeRow {
+	t.Helper()
+	rows, err := d.NodesUnderRel(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func TestSetPinnedTreeLeavesCaseAndWildcardSiblingsAlone(t *testing.T) {
+	d := mustOpenMemory(t)
+	for _, p := range []string{
+		"dir", "dir/a.txt", "Dir/a.txt", "di_r/a.txt", "dirother/x",
+		"100%/a.txt", "100x/a.txt",
+	} {
+		if err := d.UpsertNode(row(p, "uid-"+p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.SetPinnedTree("dir", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"dir", "dir/a.txt"} {
+		if r, _ := d.NodeByPath(p); r == nil || !r.Pinned {
+			t.Errorf("%s must be pinned", p)
+		}
+	}
+	for _, p := range []string{"Dir/a.txt", "di_r/a.txt", "dirother/x", "100%/a.txt", "100x/a.txt"} {
+		if r, _ := d.NodeByPath(p); r == nil || r.Pinned {
+			t.Errorf("%s must stay unpinned", p)
+		}
 	}
 }
 
@@ -327,5 +480,347 @@ func TestOpenFilePersists(t *testing.T) {
 	defer d2.Close()
 	if r, _ := d2.NodeByPath("persist.txt"); r == nil || r.NodeUID != "uid-p" {
 		t.Errorf("row did not persist: %+v", r)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Shared state-schema fixture consumer (testkit/fixtures/state/schema.json)
+// ---------------------------------------------------------------------------
+
+type schemaFixture struct {
+	Format        string   `json:"format"`
+	Kind          string   `json:"kind"`
+	NodeKinds     []string `json:"node_kinds"`
+	SyncStates    []string `json:"sync_states"`
+	TransferKinds []string `json:"transfer_kinds"`
+	Pragmas       []struct {
+		Name  string `json:"name"`
+		Value any    `json:"value"`
+	} `json:"pragmas"`
+	Tables []struct {
+		Name       string     `json:"name"`
+		PrimaryKey []string   `json:"primary_key"`
+		Unique     [][]string `json:"unique"`
+		Checks     []struct {
+			Column string   `json:"column"`
+			Values []string `json:"values"`
+		} `json:"checks"`
+		Columns []struct {
+			Name    string  `json:"name"`
+			Type    string  `json:"type"`
+			NotNull bool    `json:"not_null"`
+			PK      bool    `json:"pk"`
+			Default *string `json:"default"`
+		} `json:"columns"`
+	} `json:"tables"`
+	Migrations []struct {
+		Order  int    `json:"order"`
+		Table  string `json:"table"`
+		Column string `json:"column"`
+		DDL    string `json:"ddl"`
+	} `json:"migrations"`
+	MetaKeys []struct {
+		Key string `json:"key"`
+	} `json:"meta_keys"`
+}
+
+func loadSchemaFixture(t *testing.T) schemaFixture {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "testkit", "fixtures", "state", "schema.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read state schema fixture: %v", err)
+	}
+	var fx schemaFixture
+	if err := json.Unmarshal(data, &fx); err != nil {
+		t.Fatalf("decode state schema fixture: %v", err)
+	}
+	if fx.Format != "pds-fixture/v1" || fx.Kind != "state-schema" {
+		t.Fatalf("fixture envelope = %s/%s", fx.Format, fx.Kind)
+	}
+	return fx
+}
+
+type columnInfo struct {
+	name    string
+	ctype   string
+	notNull bool
+	dflt    *string
+	pk      bool
+}
+
+func tableInfo(t *testing.T, conn *sql.DB, table string) []columnInfo {
+	t.Helper()
+	rows, err := conn.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(%s): %v", table, err)
+	}
+	defer rows.Close()
+	var out []columnInfo
+	for rows.Next() {
+		var cid int
+		var info columnInfo
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &info.name, &info.ctype, &notNull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info(%s): %v", table, err)
+		}
+		info.notNull = notNull != 0
+		info.pk = pk != 0
+		if dflt.Valid {
+			value := dflt.String
+			info.dflt = &value
+		}
+		out = append(out, info)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("table_info(%s): %v", table, err)
+	}
+	return out
+}
+
+func hasUniqueIndex(t *testing.T, conn *sql.DB, table string, columns []string) bool {
+	t.Helper()
+	rows, err := conn.Query("PRAGMA index_list(" + table + ")")
+	if err != nil {
+		t.Fatalf("PRAGMA index_list(%s): %v", table, err)
+	}
+	type index struct {
+		name   string
+		unique bool
+		origin string
+	}
+	var indexes []index
+	for rows.Next() {
+		var seq, unique, partial int
+		var name, origin string
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			rows.Close()
+			t.Fatalf("scan index_list(%s): %v", table, err)
+		}
+		indexes = append(indexes, index{name: name, unique: unique != 0, origin: origin})
+	}
+	rows.Close()
+	for _, idx := range indexes {
+		if !idx.unique || idx.origin != "u" {
+			continue
+		}
+		info, err := conn.Query("PRAGMA index_info(" + idx.name + ")")
+		if err != nil {
+			t.Fatalf("PRAGMA index_info(%s): %v", idx.name, err)
+		}
+		var found []string
+		for info.Next() {
+			var seqno, cid int
+			var name string
+			if err := info.Scan(&seqno, &cid, &name); err != nil {
+				info.Close()
+				t.Fatalf("scan index_info(%s): %v", idx.name, err)
+			}
+			found = append(found, name)
+		}
+		info.Close()
+		if reflect.DeepEqual(found, columns) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestStateSchemaFixture pins the live schema, migration order, PRAGMAs, and
+// meta keys to the shared contract consumed by the Rust engine.
+func TestStateSchemaFixture(t *testing.T) {
+	fx := loadSchemaFixture(t)
+	temp := t.TempDir()
+	path := filepath.Join(temp, "state.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer d.Close()
+
+	var journalMode string
+	if err := d.conn.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if journalMode != "wal" {
+		t.Errorf("journal_mode = %q, want wal", journalMode)
+	}
+	var busyTimeout int
+	if err := d.conn.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+		t.Fatalf("PRAGMA busy_timeout: %v", err)
+	}
+	if busyTimeout != 5000 {
+		t.Errorf("busy_timeout = %d, want 5000", busyTimeout)
+	}
+	if len(fx.Pragmas) != 2 || fx.Pragmas[0].Name != "journal_mode" || fx.Pragmas[1].Name != "busy_timeout" {
+		t.Errorf("fixture pragmas = %+v", fx.Pragmas)
+	}
+
+	if !reflect.DeepEqual(fx.NodeKinds, []string{"file", "folder"}) {
+		t.Errorf("node_kinds = %v", fx.NodeKinds)
+	}
+	if !reflect.DeepEqual(fx.SyncStates, []string{"synced", "dirty", "uploading", "downloading"}) {
+		t.Errorf("sync_states = %v", fx.SyncStates)
+	}
+	if !reflect.DeepEqual(fx.TransferKinds, []string{"upload", "download"}) {
+		t.Errorf("transfer_kinds = %v", fx.TransferKinds)
+	}
+
+	for _, table := range fx.Tables {
+		got := tableInfo(t, d.conn, table.Name)
+		if len(got) != len(table.Columns) {
+			t.Fatalf("%s: runtime columns = %d, fixture = %d (%+v)", table.Name, len(got), len(table.Columns), got)
+		}
+		for i, want := range table.Columns {
+			info := got[i]
+			if info.name != want.Name {
+				t.Errorf("%s column %d = %q, want %q", table.Name, i, info.name, want.Name)
+			}
+			if info.ctype != want.Type {
+				t.Errorf("%s.%s type = %q, want %q", table.Name, info.name, info.ctype, want.Type)
+			}
+			if info.notNull != want.NotNull {
+				t.Errorf("%s.%s not_null = %v, want %v", table.Name, info.name, info.notNull, want.NotNull)
+			}
+			if info.pk != want.PK {
+				t.Errorf("%s.%s pk = %v, want %v", table.Name, info.name, info.pk, want.PK)
+			}
+			if !reflect.DeepEqual(info.dflt, want.Default) {
+				t.Errorf("%s.%s default = %v, want %v", table.Name, info.name, info.dflt, want.Default)
+			}
+			isPK := false
+			for _, pk := range table.PrimaryKey {
+				if pk == info.name {
+					isPK = true
+				}
+			}
+			if info.pk != isPK {
+				t.Errorf("%s.%s pk declaration mismatch", table.Name, info.name)
+			}
+		}
+		for _, unique := range table.Unique {
+			if !hasUniqueIndex(t, d.conn, table.Name, unique) {
+				t.Errorf("%s: missing UNIQUE index over %v", table.Name, unique)
+			}
+		}
+	}
+
+	// CHECK constraints reject values outside the frozen vocabularies.
+	if _, err := d.conn.Exec(
+		"INSERT INTO nodes (local_path,node_uid,name,kind,sync_state) VALUES ('bad-kind','uid-bad-kind','n','bogus','synced')",
+	); err == nil {
+		t.Error("nodes.kind CHECK must reject unknown kinds")
+	}
+	if _, err := d.conn.Exec(
+		"INSERT INTO nodes (local_path,node_uid,name,kind,sync_state) VALUES ('bad-state','uid-bad-state','n','file','bogus')",
+	); err == nil {
+		t.Error("nodes.sync_state CHECK must reject unknown states")
+	}
+	if _, err := d.conn.Exec(
+		"INSERT INTO transfers (transfer_id,kind,state,updated_at) VALUES ('t-bad','bogus','running',1)",
+	); err == nil {
+		t.Error("transfers.kind CHECK must reject unknown kinds")
+	}
+
+	var metaKeys []string
+	for _, meta := range fx.MetaKeys {
+		metaKeys = append(metaKeys, meta.Key)
+		if err := d.SetMeta(meta.Key, "probe"); err != nil {
+			t.Fatalf("SetMeta(%s): %v", meta.Key, err)
+		}
+		if value, _ := d.Meta(meta.Key); value != "probe" {
+			t.Errorf("Meta(%s) = %q", meta.Key, value)
+		}
+	}
+	wantKeys := []string{
+		"sync_mode", "cache_cap_bytes", "root_uid",
+		"initial_sync_done", "materialized_for_mirror", "guard_paused",
+	}
+	if !reflect.DeepEqual(metaKeys, wantKeys) {
+		t.Errorf("meta_keys = %v, want %v", metaKeys, wantKeys)
+	}
+}
+
+// TestStateFixtureMigrationOrder proves a legacy DB is upgraded in the same
+// column order as the fixture and that rows/bookkeeping survive a reopen.
+func TestStateFixtureMigrationOrder(t *testing.T) {
+	fx := loadSchemaFixture(t)
+	temp := t.TempDir()
+	path := filepath.Join(temp, "legacy.db")
+
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy DB: %v", err)
+	}
+	if _, err := legacy.Exec(`
+CREATE TABLE nodes (
+    local_path TEXT PRIMARY KEY,
+    node_uid   TEXT NOT NULL UNIQUE,
+    parent_uid TEXT,
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('file','folder')),
+    size       INTEGER,
+    sha1       TEXT,
+    mtime      INTEGER,
+    sync_state TEXT NOT NULL CHECK (sync_state IN ('synced','dirty','uploading','downloading')),
+    pinned     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE tombstones (local_path TEXT PRIMARY KEY, node_uid TEXT NOT NULL, deleted_at INTEGER NOT NULL);
+CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('upload','download')), local_path TEXT, node_uid TEXT, bytes INTEGER NOT NULL DEFAULT 0, total INTEGER, state TEXT NOT NULL, error TEXT, updated_at INTEGER NOT NULL);
+CREATE TABLE event_cursor (scope_id TEXT PRIMARY KEY, event_id TEXT NOT NULL);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO nodes (local_path,node_uid,name,kind,sync_state) VALUES ('legacy.txt','uid-legacy','legacy.txt','file','synced');
+`); err != nil {
+		legacy.Close()
+		t.Fatalf("legacy schema: %v", err)
+	}
+	legacy.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open migrated DB: %v", err)
+	}
+	got := tableInfo(t, d.conn, "nodes")
+	appended := got[len(got)-len(fx.Migrations):]
+	var wantColumns []string
+	for i, migration := range fx.Migrations {
+		if migration.Order != i+1 || migration.Table != "nodes" {
+			t.Errorf("migration %d = %+v", i, migration)
+		}
+		wantColumns = append(wantColumns, migration.Column)
+		if appended[i].name != migration.Column {
+			t.Errorf("appended column %d = %q, want %q", i, appended[i].name, migration.Column)
+		}
+	}
+	var gotColumns []string
+	for _, col := range appended {
+		gotColumns = append(gotColumns, col.name)
+	}
+	if !reflect.DeepEqual(gotColumns, wantColumns) {
+		t.Errorf("migration order = %v, want %v", gotColumns, wantColumns)
+	}
+	if appended[1].dflt == nil || *appended[1].dflt != "0" || appended[3].dflt == nil || *appended[3].dflt != "0" {
+		t.Errorf("migration defaults = %+v", appended)
+	}
+
+	if row, _ := d.NodeByPath("legacy.txt"); row == nil || row.NodeUID != "uid-legacy" {
+		t.Fatalf("legacy row lost: %+v", row)
+	}
+	if n, err := d.RecordRetryableFailure("legacy.txt"); err != nil || n != 1 {
+		t.Fatalf("migrated retry_count = (%d, %v), want (1, nil)", n, err)
+	}
+	d.Close()
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen migrated DB: %v", err)
+	}
+	defer reopened.Close()
+	if n, _ := reopened.RecordRetryableFailure("legacy.txt"); n != 2 {
+		t.Errorf("reopen retry_count = %d, want 2", n)
+	}
+	if got := tableInfo(t, reopened.conn, "nodes"); len(got) != 15 {
+		t.Errorf("reopen column count = %d, want 15", len(got))
 	}
 }

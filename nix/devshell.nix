@@ -10,7 +10,7 @@ let
   # Pinned NSH 0.7.2 runner used by `nsh check`, `nsh test` and `nsh build`.
   nsh = import ./nsh.nix { inherit pkgs lib; };
 
-  # NSH's GTK4/WebKitGTK host plus the Go engine's FUSE runtime.
+  # NSH's GTK4/WebKitGTK host plus the sync engines' FUSE runtime.
   runtimeLibs = with pkgs; [
     alsa-lib
     dbus

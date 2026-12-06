@@ -1,12 +1,11 @@
 //! Wire decode and native event envelopes.
 //!
-//! The Go engine speaks the legacy JSON-line protocol: an update line has an
-//! `update` name and optional flattened fields. Phase 0A adds a `Snapshot`
-//! update in response to a `Hello` command. This module decodes both without
-//! making domain decisions: auth/status/inbox/lifecycle stay as the engine
-//! sent them.
+//! The engine speaks the legacy JSON-line protocol: an update line has an
+//! `update` name and optional flattened fields. A `Hello` command returns a
+//! `Snapshot` update. This module decodes both without making domain
+//! decisions: auth/status/inbox/lifecycle stay as the engine sent them.
 //!
-//! QuickJS numbers cannot represent every Go `uint64`. Legacy numeric
+//! QuickJS numbers cannot represent every engine `uint64`. Legacy numeric
 //! `uint64` fields are decoded with serde into `u64` and exposed to TSX as
 //! decimal strings (`cache_cap`, `cache_used`, Snapshot `seq`).
 
@@ -81,11 +80,11 @@ pub struct UpdatePayload {
     #[prop(skip_none)]
     pub sidecar_unavailable: Option<bool>,
 
-    /// Engine process instance id (Phase 0A); changes when the engine process
+    /// Engine process instance id; changes when the engine process
     /// restarts.
     #[prop(skip_none)]
     pub instance: Option<String>,
-    /// Engine broadcast sequence (Phase 0A), as a decimal string. A gap makes
+    /// Engine broadcast sequence, as a decimal string. A gap makes
     /// the bridge request a fresh Snapshot.
     #[prop(skip_none)]
     pub seq: Option<String>,
@@ -187,7 +186,7 @@ pub struct SnapshotLifecycle {
     pub fatal: Option<String>,
 }
 
-/// Authoritative engine snapshot (Phase 0A).
+/// Authoritative engine snapshot.
 #[derive(Debug, Clone, Default, Deserialize, JsObject)]
 #[serde(default)]
 pub struct Snapshot {
@@ -648,5 +647,579 @@ mod tests {
     #[test]
     fn invalid_json_is_rejected() {
         assert!(decode_line("{not json").is_err());
+    }
+
+    // --- Shared language-neutral fixtures (testkit/fixtures) -----------------
+
+    const COMMAND_FIXTURES: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testkit/fixtures/protocol/commands.json"
+    ));
+    const UPDATE_FIXTURES: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testkit/fixtures/protocol/updates.json"
+    ));
+    const SNAPSHOT_FIXTURES: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testkit/fixtures/protocol/snapshots.json"
+    ));
+
+    #[derive(Debug, Deserialize)]
+    struct CommandFixtures {
+        format: String,
+        kind: String,
+        cases: Vec<CommandFixture>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct CommandFixture {
+        name: String,
+        canonical_line: String,
+        #[serde(default)]
+        pds_native: Option<NativeCommand>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NativeCommand {
+        variant: String,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        cap: Option<u64>,
+    }
+
+    #[test]
+    fn command_fixtures_match_wire_command_lines() {
+        let fixtures: CommandFixtures =
+            serde_json::from_str(COMMAND_FIXTURES).expect("valid command fixtures");
+        assert_eq!(fixtures.format, "pds-fixture/v1");
+        assert_eq!(fixtures.kind, "protocol-commands");
+
+        let mut seen = std::collections::HashSet::new();
+        for case in &fixtures.cases {
+            assert!(seen.insert(case.name.clone()), "duplicate {}", case.name);
+            let Some(native) = &case.pds_native else {
+                continue;
+            };
+            let command = match native.variant.as_str() {
+                "Hello" => WireCommand::Hello,
+                "StartLogin" => WireCommand::StartLogin,
+                "Pause" => WireCommand::Pause,
+                "Resume" => WireCommand::Resume,
+                "SignOut" => WireCommand::SignOut,
+                "Shutdown" => WireCommand::Shutdown,
+                "SetCacheCap" => WireCommand::SetCacheCap(native.cap),
+                "SetMode" => WireCommand::SetMode(match native.mode.as_deref() {
+                    Some("mirror") => SyncMode::Mirror,
+                    Some("placeholders") => SyncMode::Placeholders,
+                    other => panic!("{}: unsupported SetMode fixture {other:?}", case.name),
+                }),
+                other => panic!("{}: unsupported command fixture {other}", case.name),
+            };
+            assert_eq!(
+                command.line(),
+                format!("{}\n", case.canonical_line),
+                "{} command line drifted",
+                case.name
+            );
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct UpdateFixtures {
+        format: String,
+        kind: String,
+        cases: Vec<UpdateFixture>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct UpdateFixture {
+        name: String,
+        line: String,
+        update: String,
+        pds_native: NativeUpdateSection,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeUpdateSection {
+        expect: NativeUpdateExpect,
+        absent: Vec<String>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeUpdateExpect {
+        update: Option<String>,
+        email: Option<String>,
+        url: Option<String>,
+        user_code: Option<String>,
+        error: Option<String>,
+        reason: Option<String>,
+        state: Option<String>,
+        synced_nodes: Option<i64>,
+        dirty_nodes: Option<i64>,
+        queued_tombstones: Option<i64>,
+        errored_nodes: Option<i64>,
+        conflicted_nodes: Option<i64>,
+        mode: Option<String>,
+        cache_cap: Option<String>,
+        cache_used: Option<String>,
+        needs_sign_in: Option<bool>,
+        sidecar_unavailable: Option<bool>,
+        instance: Option<String>,
+        seq: Option<String>,
+        at_unix: Option<i64>,
+        kind: Option<String>,
+        path: Option<String>,
+        detail: Option<String>,
+        conflicts: Option<Vec<String>>,
+        errored: Option<Vec<ErroredItem>>,
+    }
+
+    fn assert_update_absent(update: &UpdatePayload, key: &str) -> bool {
+        match key {
+            "email" => update.email.is_none(),
+            "url" => update.url.is_none(),
+            "user_code" => update.user_code.is_none(),
+            "error" => update.error.is_none(),
+            "reason" => update.reason.is_none(),
+            "state" => update.state.is_none(),
+            "synced_nodes" => update.synced_nodes.is_none(),
+            "dirty_nodes" => update.dirty_nodes.is_none(),
+            "queued_tombstones" => update.queued_tombstones.is_none(),
+            "errored_nodes" => update.errored_nodes.is_none(),
+            "conflicted_nodes" => update.conflicted_nodes.is_none(),
+            "mode" => update.mode.is_none(),
+            "cache_cap" => update.cache_cap.is_none(),
+            "cache_used" => update.cache_used.is_none(),
+            "needs_sign_in" => update.needs_sign_in.is_none(),
+            "sidecar_unavailable" => update.sidecar_unavailable.is_none(),
+            "instance" => update.instance.is_none(),
+            "seq" => update.seq.is_none(),
+            "at_unix" => update.at_unix.is_none(),
+            "kind" => update.kind.is_none(),
+            "path" => update.path.is_none(),
+            "detail" => update.detail.is_none(),
+            "conflicts" => update.conflicts.is_none(),
+            "errored" => update.errored.is_none(),
+            other => panic!("unsupported update fixture field {other}"),
+        }
+    }
+
+    #[test]
+    fn update_fixtures_decode_with_expected_values() {
+        let fixtures: UpdateFixtures =
+            serde_json::from_str(UPDATE_FIXTURES).expect("valid update fixtures");
+        assert_eq!(fixtures.format, "pds-fixture/v1");
+        assert_eq!(fixtures.kind, "protocol-updates");
+
+        let mut seen = std::collections::HashSet::new();
+        for case in &fixtures.cases {
+            assert!(seen.insert(case.name.clone()), "duplicate {}", case.name);
+            let decoded = decode_line(&case.line)
+                .unwrap_or_else(|error| panic!("{}: invalid line: {error}", case.name));
+            let Incoming::Update(update) = decoded else {
+                panic!("{}: expected a legacy update", case.name);
+            };
+            assert_eq!(update.update, case.update, "{} update name", case.name);
+
+            let want = &case.pds_native.expect;
+            if let Some(value) = &want.email {
+                assert_eq!(
+                    update.email.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.url {
+                assert_eq!(update.url.as_deref(), Some(value.as_str()), "{}", case.name);
+            }
+            if let Some(value) = &want.user_code {
+                assert_eq!(
+                    update.user_code.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.error {
+                assert_eq!(
+                    update.error.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.reason {
+                assert_eq!(
+                    update.reason.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.state {
+                assert_eq!(
+                    update.state.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = want.synced_nodes {
+                assert_eq!(update.synced_nodes, Some(value), "{}", case.name);
+            }
+            if let Some(value) = want.dirty_nodes {
+                assert_eq!(update.dirty_nodes, Some(value), "{}", case.name);
+            }
+            if let Some(value) = want.queued_tombstones {
+                assert_eq!(update.queued_tombstones, Some(value), "{}", case.name);
+            }
+            if let Some(value) = want.errored_nodes {
+                assert_eq!(update.errored_nodes, Some(value), "{}", case.name);
+            }
+            if let Some(value) = want.conflicted_nodes {
+                assert_eq!(update.conflicted_nodes, Some(value), "{}", case.name);
+            }
+            if let Some(value) = &want.mode {
+                assert_eq!(
+                    update.mode.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.cache_cap {
+                assert_eq!(
+                    update.cache_cap.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.cache_used {
+                assert_eq!(
+                    update.cache_used.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = want.needs_sign_in {
+                assert_eq!(update.needs_sign_in, Some(value), "{}", case.name);
+            }
+            if let Some(value) = want.sidecar_unavailable {
+                assert_eq!(update.sidecar_unavailable, Some(value), "{}", case.name);
+            }
+            if let Some(value) = &want.instance {
+                assert_eq!(
+                    update.instance.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.seq {
+                assert_eq!(update.seq.as_deref(), Some(value.as_str()), "{}", case.name);
+            }
+            if let Some(value) = want.at_unix {
+                assert_eq!(update.at_unix, Some(value), "{}", case.name);
+            }
+            if let Some(value) = &want.kind {
+                assert_eq!(
+                    update.kind.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.path {
+                assert_eq!(
+                    update.path.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.detail {
+                assert_eq!(
+                    update.detail.as_deref(),
+                    Some(value.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+            if let Some(value) = &want.conflicts {
+                assert_eq!(update.conflicts.as_ref(), Some(value), "{}", case.name);
+            }
+            if let Some(value) = &want.errored {
+                let got = update
+                    .errored
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{}: missing errored list", case.name));
+                assert_eq!(got.len(), value.len(), "{}", case.name);
+                for (got, want) in got.iter().zip(value) {
+                    assert_eq!(got.path, want.path, "{}", case.name);
+                    assert_eq!(got.error, want.error, "{}", case.name);
+                }
+            }
+
+            for key in &case.pds_native.absent {
+                assert!(
+                    assert_update_absent(&update, key),
+                    "{}: {key} must decode to None",
+                    case.name
+                );
+            }
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct SnapshotFixtures {
+        format: String,
+        kind: String,
+        cases: Vec<SnapshotFixture>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct SnapshotFixture {
+        name: String,
+        line: String,
+        pds_native: NativeSnapshotSection,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeSnapshotSection {
+        expect: NativeSnapshotExpect,
+        absent: Vec<String>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeSnapshotExpect {
+        protocol: Option<u32>,
+        instance: Option<String>,
+        seq: Option<String>,
+        phase: Option<String>,
+        auth: Option<NativeAuth>,
+        status: Option<NativeStatus>,
+        inbox: Option<NativeInbox>,
+        lifecycle: Option<NativeLifecycle>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeAuth {
+        state: Option<String>,
+        email: Option<String>,
+        login_url: Option<String>,
+        user_code: Option<String>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeStatus {
+        state: Option<String>,
+        mode: Option<String>,
+        cache_cap: Option<String>,
+        cache_used: Option<String>,
+        synced_nodes: Option<String>,
+        dirty_nodes: Option<String>,
+        queued_tombstones: Option<String>,
+        errored_nodes: Option<String>,
+        conflicted_nodes: Option<String>,
+        needs_sign_in: Option<bool>,
+        sidecar_unavailable: Option<bool>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeInbox {
+        conflicts: Option<Vec<String>>,
+        errored: Option<Vec<NativeErrored>>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NativeErrored {
+        path: String,
+        error: String,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct NativeLifecycle {
+        engine_started: Option<bool>,
+        layout_migrated: Option<bool>,
+        mount_error: Option<String>,
+        fatal: Option<String>,
+    }
+
+    fn snapshot_path_absent(snapshot: &Snapshot, path: &str) -> bool {
+        match path {
+            "status" => snapshot.status.is_none(),
+            "status.cache_cap" => snapshot
+                .status
+                .as_ref()
+                .is_some_and(|status| status.cache_cap.is_none()),
+            "auth.email" => snapshot.auth.email.is_none(),
+            "auth.login_url" => snapshot.auth.login_url.is_none(),
+            "auth.user_code" => snapshot.auth.user_code.is_none(),
+            "auth.error" => snapshot.auth.error.is_none(),
+            "lifecycle.mount_error" => snapshot.lifecycle.mount_error.is_none(),
+            "lifecycle.fatal" => snapshot.lifecycle.fatal.is_none(),
+            other => panic!("unsupported snapshot fixture path {other}"),
+        }
+    }
+
+    #[test]
+    fn snapshot_fixtures_decode_with_decimal_strings_and_nulls() {
+        let fixtures: SnapshotFixtures =
+            serde_json::from_str(SNAPSHOT_FIXTURES).expect("valid snapshot fixtures");
+        assert_eq!(fixtures.format, "pds-fixture/v1");
+        assert_eq!(fixtures.kind, "protocol-snapshots");
+
+        let mut seen = std::collections::HashSet::new();
+        for case in &fixtures.cases {
+            assert!(seen.insert(case.name.clone()), "duplicate {}", case.name);
+            let decoded = decode_line(&case.line)
+                .unwrap_or_else(|error| panic!("{}: invalid line: {error}", case.name));
+            let Incoming::Snapshot(snapshot) = decoded else {
+                panic!("{}: expected a Snapshot", case.name);
+            };
+            let want = &case.pds_native.expect;
+
+            if let Some(value) = want.protocol {
+                assert_eq!(snapshot.protocol, value, "{}", case.name);
+            }
+            if let Some(value) = &want.instance {
+                assert_eq!(snapshot.instance, *value, "{}", case.name);
+            }
+            if let Some(value) = &want.seq {
+                assert_eq!(snapshot.seq, *value, "{}", case.name);
+            }
+            if let Some(value) = &want.phase {
+                assert_eq!(snapshot.phase, *value, "{}", case.name);
+            }
+            if let Some(auth) = &want.auth {
+                if let Some(value) = &auth.state {
+                    assert_eq!(snapshot.auth.state, *value, "{}", case.name);
+                }
+                if let Some(value) = &auth.email {
+                    assert_eq!(
+                        snapshot.auth.email.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+                if let Some(value) = &auth.login_url {
+                    assert_eq!(
+                        snapshot.auth.login_url.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+                if let Some(value) = &auth.user_code {
+                    assert_eq!(
+                        snapshot.auth.user_code.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+            }
+            if let Some(status) = &want.status {
+                let got = snapshot
+                    .status
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{}: missing status", case.name));
+                if let Some(value) = &status.state {
+                    assert_eq!(&got.state, value, "{}", case.name);
+                }
+                if let Some(value) = &status.mode {
+                    assert_eq!(&got.mode, value, "{}", case.name);
+                }
+                if let Some(value) = &status.cache_cap {
+                    assert_eq!(
+                        got.cache_cap.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+                if let Some(value) = &status.cache_used {
+                    assert_eq!(&got.cache_used, value, "{}", case.name);
+                }
+                if let Some(value) = &status.synced_nodes {
+                    assert_eq!(&got.synced_nodes, value, "{}", case.name);
+                }
+                if let Some(value) = &status.dirty_nodes {
+                    assert_eq!(&got.dirty_nodes, value, "{}", case.name);
+                }
+                if let Some(value) = &status.queued_tombstones {
+                    assert_eq!(&got.queued_tombstones, value, "{}", case.name);
+                }
+                if let Some(value) = &status.errored_nodes {
+                    assert_eq!(&got.errored_nodes, value, "{}", case.name);
+                }
+                if let Some(value) = &status.conflicted_nodes {
+                    assert_eq!(&got.conflicted_nodes, value, "{}", case.name);
+                }
+                if let Some(value) = status.needs_sign_in {
+                    assert_eq!(got.needs_sign_in, value, "{}", case.name);
+                }
+                if let Some(value) = status.sidecar_unavailable {
+                    assert_eq!(got.sidecar_unavailable, value, "{}", case.name);
+                }
+            }
+            if let Some(inbox) = &want.inbox {
+                if let Some(value) = &inbox.conflicts {
+                    assert_eq!(&snapshot.inbox.conflicts, value, "{}", case.name);
+                }
+                if let Some(value) = &inbox.errored {
+                    assert_eq!(snapshot.inbox.errored.len(), value.len(), "{}", case.name);
+                    for (got, want) in snapshot.inbox.errored.iter().zip(value) {
+                        assert_eq!(got.path, want.path, "{}", case.name);
+                        assert_eq!(got.error, want.error, "{}", case.name);
+                    }
+                }
+            }
+            if let Some(lifecycle) = &want.lifecycle {
+                if let Some(value) = lifecycle.engine_started {
+                    assert_eq!(snapshot.lifecycle.engine_started, value, "{}", case.name);
+                }
+                if let Some(value) = lifecycle.layout_migrated {
+                    assert_eq!(snapshot.lifecycle.layout_migrated, value, "{}", case.name);
+                }
+                if let Some(value) = &lifecycle.mount_error {
+                    assert_eq!(
+                        snapshot.lifecycle.mount_error.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+                if let Some(value) = &lifecycle.fatal {
+                    assert_eq!(
+                        snapshot.lifecycle.fatal.as_deref(),
+                        Some(value.as_str()),
+                        "{}",
+                        case.name
+                    );
+                }
+            }
+
+            for path in &case.pds_native.absent {
+                assert!(
+                    snapshot_path_absent(&snapshot, path),
+                    "{}: {path} must decode to None",
+                    case.name
+                );
+            }
+        }
     }
 }

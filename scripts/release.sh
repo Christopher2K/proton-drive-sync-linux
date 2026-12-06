@@ -11,14 +11,16 @@
 #      (sidecar package.json — the source of truth — plus the Proton
 #      compliance APP_VERSION string in sidecar/src/config.ts, the MyGo
 #      rollback shell version and fallback, the Nix derivations, the NSH
-#      app version/build, nsh.lock, and the pds-native Rust crate + lock).
+#      app version/build, nsh.lock, and both Rust crates + lockfiles
+#      (pds-native and engine-rs).
 #   3. Regenerates CHANGELOG.md with git-cliff from conventional commits.
 #   4. Commits `chore(release: vX.Y.Z)` on `release/vX.Y.Z`, pushes the branch
 #      and opens the PR (squash-merge it like any other change).
 #   5. After the merge, .github/workflows/tag-release.yml sees the new
 #      product version on main, tags `vX.Y.Z` and dispatches the release
-#      build (.github/workflows/release.yml: NSH app + Go engine + vendored
-#      sidecar, tarball, .deb, .rpm, GitHub Release).
+#      build (.github/workflows/release.yml: NSH app + Rust default and Go
+#      rollback engines + vendored sidecar, tarball, .deb, .rpm, GitHub
+#      Release).
 #
 # Requires: git, git-cliff, gh, python3 (all in devenv; gh must be
 # authenticated — `gh auth status`). Without gh the branch is still pushed
@@ -84,6 +86,7 @@ rewrite mygo-shell/version.go "s/return \"$version\"/return \"$next\"/"
 # 4. Nix derivations.
 rewrite nix/package.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 rewrite nix/sidecar.nix "s/^  version = \"$version\"/  version = \"$next\"/"
+rewrite nix/engine-rs.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 
 # 5. NSH app metadata. `build` must increase monotonically for app stores,
 #    so bump it alongside the product version. The NSH toolchain pin
@@ -94,31 +97,36 @@ next_build="$((nsh_build + 1))"
 rewrite nsh.json "s/\"version\": \"$version\"/\"version\": \"$next\"/"
 rewrite nsh.json "s/\"build\": $nsh_build/\"build\": $next_build/"
 
-# 6. The Rust native adapter and its lockfile. nsh.lock records the resolved
-#    local nshm version, so bump its package entry too.
+# 6. The Rust crates and their lockfiles: the pds-native adapter and the
+#    staged pds-engine. nsh.lock records the resolved local nshm version, so
+#    bump its package entry too.
 rewrite ext/pds-native/Cargo.toml "s/^version = \"$version\"/version = \"$next\"/"
+rewrite engine-rs/Cargo.toml "s/^version = \"$version\"/version = \"$next\"/"
 rewrite nsh.lock "s/\"version\": \"$version\"/\"version\": \"$next\"/"
 python3 - "$version" "$next" <<'PY'
 import re
 import sys
 
 old, new = sys.argv[1], sys.argv[2]
-path = "ext/pds-native/Cargo.lock"
-with open(path, encoding="utf-8") as handle:
-    text = handle.read()
-updated, count = re.subn(
-    r'(\[\[package\]\]\nname = "pds-native"\nversion = ")' + re.escape(old) + r'(")',
-    r"\g<1>" + new + r"\g<2>",
-    text,
-    count=1,
-)
-if count != 1:
-    raise SystemExit(
-        f"release: could not rewrite the pds-native version in {path} "
-        f"(found {count} matches)"
+for path, name in (
+    ("ext/pds-native/Cargo.lock", "pds-native"),
+    ("engine-rs/Cargo.lock", "pds-engine"),
+):
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    updated, count = re.subn(
+        r'(\[\[package\]\]\nname = "' + re.escape(name) + r'"\nversion = ")' + re.escape(old) + r'(")',
+        r"\g<1>" + new + r"\g<2>",
+        text,
+        count=1,
     )
-with open(path, "w", encoding="utf-8") as handle:
-    handle.write(updated)
+    if count != 1:
+        raise SystemExit(
+            f"release: could not rewrite the {name} version in {path} "
+            f"(found {count} matches)"
+        )
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(updated)
 PY
 
 # 7. Verify nothing drifted, then generate the changelog. The release commit
@@ -141,8 +149,9 @@ fi
 git switch -c "$release_branch"
 git add sidecar/package.json sidecar/src/config.ts \
   mygo-shell/mygo.json mygo-shell/version.go \
-  nix/package.nix nix/sidecar.nix \
+  nix/package.nix nix/sidecar.nix nix/engine-rs.nix \
   nsh.json nsh.lock ext/pds-native/Cargo.toml ext/pds-native/Cargo.lock \
+  engine-rs/Cargo.toml engine-rs/Cargo.lock \
   CHANGELOG.md
 git commit -m "chore(release: v$next): bump version and changelog" --quiet
 

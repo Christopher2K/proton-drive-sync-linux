@@ -1,4 +1,4 @@
-//! A std-only fake `pds-engine-go` used by the Rust supervisor tests.
+//! A std-only fake sync engine used by the Rust supervisor tests.
 //!
 //! Modes are selected by `FAKE_ENGINE_MODE`:
 //! - `normal`: Hello + Snapshot, a huge legacy Status, invalid JSON, Activity,

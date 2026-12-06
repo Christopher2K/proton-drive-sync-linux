@@ -1,6 +1,7 @@
 package mode
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -438,5 +439,131 @@ func TestPrepareLayoutAdoptsLegacyDBDefaultingToMirror(t *testing.T) {
 	// Legacy roots resolve (and default) to mirror.
 	if got := ResolveSessionMode(layout.Root); got != ModeMirror {
 		t.Fatalf("legacy mode = %v, want mirror", got)
+	}
+}
+
+func TestTempFileRequiresExactEngineOwnedShape(t *testing.T) {
+	valid := ".pds-" + strings.Repeat("0123456789abcdef", 2) + "01234567" + ".pds-part"
+	if !isTempFile(valid) {
+		t.Fatalf("engine-owned hashed temp %q was not recognized", valid)
+	}
+	for _, name := range []string{
+		"user.pds-part",
+		valid + ".bak",
+		".pds-abc123.pds-part",
+		".pds-" + strings.Repeat("0123456789ABCDEF", 2) + "01234567" + ".pds-part",
+		strings.Repeat("0123456789abcdef", 2) + "01234567" + ".pds-part",
+	} {
+		if isTempFile(name) {
+			t.Fatalf("ordinary user path %q must not be treated as a temp", name)
+		}
+	}
+}
+
+func TestAdoptionPreservesPendingWALStateAndRemovesSidecars(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	root := filepath.Join(dir, "root")
+	legacyDir := filepath.Join(root, ".pds")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create the full compatible schema first, then add committed rows with
+	// auto-checkpoint disabled and copy the main file plus sidecars while the
+	// connection is still open: a crash-shaped WAL snapshot.
+	liveDir := filepath.Join(dir, "live")
+	if err := os.MkdirAll(liveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(liveDir, "state.db")
+	seed, err := db.Open(liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := sql.Open("sqlite", liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA wal_autocheckpoint=0",
+		"INSERT INTO tombstones (local_path, node_uid, deleted_at) VALUES ('gone.txt', 'node-gone', 42)",
+		"INSERT INTO event_cursor (scope_id, event_id) VALUES ('scope-main', 'event-77')",
+		"INSERT INTO meta (key, value) VALUES ('guard_pending', '10'), ('sync_mode', 'mirror')",
+	} {
+		if _, err := raw.Exec(statement); err != nil {
+			raw.Close()
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	walInfo, err := os.Stat(liveDB + "-wal")
+	if err != nil || walInfo.Size() == 0 {
+		raw.Close()
+		t.Fatalf("test setup must leave committed rows in the WAL: %v", err)
+	}
+	legacyDB := filepath.Join(legacyDir, "state.db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		data, err := os.ReadFile(liveDB + suffix)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			raw.Close()
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyDB+suffix, data, 0o644); err != nil {
+			raw.Close()
+			t.Fatal(err)
+		}
+	}
+	// Closes the live copy (which checkpoints); the copied snapshot keeps the
+	// uncheckpointed WAL bytes.
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	layout, err := PrepareLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !layout.AdoptedLegacyDB {
+		t.Fatal("legacy DB must be adopted")
+	}
+	if _, err := os.Stat(legacyDB); !os.IsNotExist(err) {
+		t.Fatal("legacy original must be removed after a verified snapshot")
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(legacyDB + suffix); !os.IsNotExist(err) {
+			t.Fatalf("legacy sidecar %s must be removed after adoption", suffix)
+		}
+	}
+	if !VerifyDBFile(layout.DBPath) {
+		t.Fatal("adopted DB must verify")
+	}
+
+	adopted, err := db.Open(layout.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adopted.Close()
+	tombstones, err := adopted.Tombstones()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tombstones) != 1 || tombstones[0].LocalPath != "gone.txt" || tombstones[0].NodeUID != "node-gone" {
+		t.Fatalf("pending tombstones lost in adoption: %+v", tombstones)
+	}
+	cursor, err := adopted.EventCursor("scope-main")
+	if err != nil || cursor != "event-77" {
+		t.Fatalf("event cursor = (%q, %v), want event-77", cursor, err)
+	}
+	if guard, err := adopted.Meta("guard_pending"); err != nil || guard != "10" {
+		t.Fatalf("guard metadata = (%q, %v), want 10", guard, err)
 	}
 }

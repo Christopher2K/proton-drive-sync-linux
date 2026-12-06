@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"pds.dev/engine-go/internal/backend"
+	"pds.dev/engine-go/internal/engine"
 	"pds.dev/engine-go/internal/mode"
 	"pds.dev/engine-go/internal/protocol"
 	"pds.dev/engine-go/internal/session"
@@ -32,6 +33,12 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+// run owns the process so every failure path unwinds through the deferred
+// root-lock release and sidecar cleanup instead of os.Exit skipping them.
+func run() int {
 	root := flag.String("root", defaultRoot(), "local sync root folder (created if missing)")
 	socketPath := flag.String("socket", defaultSocketPath(), "Unix socket path for control")
 	sidecarCmd := flag.String("sidecar-cmd", "", "sidecar command override, e.g. 'node sidecar/dist/index.js'")
@@ -42,8 +49,25 @@ func main() {
 
 	flagCap, err := parseFlagCap(*cacheCapFlag)
 	if err != nil {
-		logger.Fatalf("--cache-cap: %v", err)
+		logger.Printf("--cache-cap: %v", err)
+		return 1
 	}
+
+	// Hold the per-root advisory lock for the whole process, before the
+	// sidecar spawns or the backend opens the state DB / prepares the FUSE
+	// mount. This rejects a duplicate engine for the same root even when it
+	// uses a different socket path. See internal/engine/root_lock.go.
+	rootLock, err := engine.AcquireRootLock(*root)
+	if err != nil {
+		logger.Printf("%v", err)
+		return 1
+	}
+	defer func() {
+		if err := rootLock.Close(); err != nil {
+			logger.Printf("release root lock: %v", err)
+		}
+	}()
+	logger.Printf("holding root lock %s", rootLock.Path())
 
 	// Resolve the sidecar: an explicit --sidecar-cmd / $PDS_SIDECAR_CMD /
 	// discovered installation runs the real engine; without one, fall back
@@ -98,18 +122,15 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		go be.Start(ctx)
-		// Log the resolved first-session layout for diagnosability (the
-		// backend re-resolves authoritatively on every restart).
-		if layout, lerr := mode.ResolveSessionLayout(*root); lerr == nil {
-			logger.Printf("starting (root %s, socket %s, mode %s, db %s, backing %s) — engine live",
-				layout.Root, *socketPath, layout.EffectiveMode, layout.DBPath, layout.BackingDir)
-		} else {
-			logger.Printf("starting (root %s, socket %s) — engine live (layout: %v)", *root, *socketPath, lerr)
-		}
+		// The backend resolves the layout on every session restart. Do not resolve it
+		// here: even a diagnostic call could adopt a freshly created in-root DB while
+		// the backend is starting, racing its layout decision.
+		logger.Printf("starting (root %s, socket %s) — engine live", *root, *socketPath)
 		if err := sess.Run(ctx); err != nil {
-			logger.Fatalf("session: %v", err)
+			logger.Printf("session: %v", err)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	backend := stubbackend.New(func(u protocol.Update) {
@@ -126,8 +147,10 @@ func main() {
 
 	logger.Printf("starting (root %s, socket %s) — skeleton, sync not implemented yet", *root, *socketPath)
 	if err := sess.Run(ctx); err != nil {
-		logger.Fatalf("session: %v", err)
+		logger.Printf("session: %v", err)
+		return 1
 	}
+	return 0
 }
 
 func parseFlagCap(raw string) (mode.CapOpt, error) {

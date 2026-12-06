@@ -1,0 +1,126 @@
+{
+  "format": "pds-fixture/v1",
+  "kind": "protocol-commands",
+  "description": "Every command line the engine accepts. canonical_line is the exact byte shape pds-native WireCommand::line() emits without the trailing newline. accepted_lines are additional spellings the Go engine must decode.",
+  "cases": [
+    {
+      "name": "Hello",
+      "canonical_line": "{\"cmd\":\"Hello\",\"protocol\":1}",
+      "accepted_lines": ["{\"protocol\":1,\"cmd\":\"Hello\"}"],
+      "cmd": "Hello",
+      "protocol": 1,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "Hello"}
+    },
+    {
+      "name": "StartLogin",
+      "canonical_line": "{\"cmd\":\"StartLogin\"}",
+      "accepted_lines": [],
+      "cmd": "StartLogin",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "StartLogin"}
+    },
+    {
+      "name": "Pause",
+      "canonical_line": "{\"cmd\":\"Pause\"}",
+      "accepted_lines": [],
+      "cmd": "Pause",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "Pause"}
+    },
+    {
+      "name": "Resume",
+      "canonical_line": "{\"cmd\":\"Resume\"}",
+      "accepted_lines": [],
+      "cmd": "Resume",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "Resume"}
+    },
+    {
+      "name": "SignOut",
+      "canonical_line": "{\"cmd\":\"SignOut\"}",
+      "accepted_lines": [],
+      "cmd": "SignOut",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "SignOut"}
+    },
+    {
+      "name": "Shutdown",
+      "canonical_line": "{\"cmd\":\"Shutdown\"}",
+      "accepted_lines": [],
+      "cmd": "Shutdown",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "Shutdown"}
+    },
+    {
+      "name": "SetCacheCap/bytes",
+      "canonical_line": "{\"cap\":10,\"cmd\":\"SetCacheCap\"}",
+      "accepted_lines": [
+        "{\"cmd\":\"SetCacheCap\",\"cap\":10}",
+        "{\"cmd\":\"SetCacheCap\",\"0\":10}"
+      ],
+      "cmd": "SetCacheCap",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": true,
+      "cap": 10,
+      "pds_native": {"variant": "SetCacheCap", "cap": 10}
+    },
+    {
+      "name": "SetCacheCap/unlimited",
+      "canonical_line": "{\"cap\":null,\"cmd\":\"SetCacheCap\"}",
+      "accepted_lines": [
+        "{\"cmd\":\"SetCacheCap\",\"cap\":null}",
+        "{\"cmd\":\"SetCacheCap\",\"0\":null}"
+      ],
+      "cmd": "SetCacheCap",
+      "protocol": 0,
+      "mode": null,
+      "cap_present": true,
+      "cap": null,
+      "pds_native": {"variant": "SetCacheCap"}
+    },
+    {
+      "name": "SetMode/mirror",
+      "canonical_line": "{\"cmd\":\"SetMode\",\"mode\":\"mirror\"}",
+      "accepted_lines": [
+        "{\"mode\":\"mirror\",\"cmd\":\"SetMode\"}",
+        "{\"cmd\":\"SetMode\",\"0\":\"mirror\"}"
+      ],
+      "cmd": "SetMode",
+      "protocol": 0,
+      "mode": "mirror",
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "SetMode", "mode": "mirror"}
+    },
+    {
+      "name": "SetMode/placeholders",
+      "canonical_line": "{\"cmd\":\"SetMode\",\"mode\":\"placeholders\"}",
+      "accepted_lines": ["{\"cmd\":\"SetMode\",\"0\":\"placeholders\"}"],
+      "cmd": "SetMode",
+      "protocol": 0,
+      "mode": "placeholders",
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "SetMode", "mode": "placeholders"}
+    }
+  ]
+}

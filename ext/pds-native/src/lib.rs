@@ -1,11 +1,12 @@
-//! `pds-native` — the thin NSH 0.7.2 bridge to the Go sync engine.
+//! `pds-native` — the thin NSH 0.7.2 bridge to the sync engine
+//! (`pds-engine` or `pds-engine-go`).
 //!
 //! Scope: engine process discovery/spawn, socket JSON-line transport with
 //! Hello/reconnect, generation and sequence event envelopes, typed legacy
 //! commands, bounded stderr, retry policy, graceful stop/reap, first-launch
 //! flags, the existing XDG settings file, XDG autostart, and FUSE-aware folder
-//! opening. Sync, auth, SQLite, FUSE, and Node-sidecar ownership stay in
-//! `engine-go`.
+//! opening. Sync, auth, SQLite, FUSE, and Node-sidecar ownership stay in the
+//! engine process (`engine-rs/` or `engine-go/`).
 //!
 //! TSX reaches this crate through three typed modules:
 //!

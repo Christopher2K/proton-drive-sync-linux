@@ -1,6 +1,7 @@
 package mode
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -380,5 +381,55 @@ func TestSyncModeLabels(t *testing.T) {
 	}
 	if got := ModeMirror.Label(); got != "Mirror everything" {
 		t.Fatalf("label = %q", got)
+	}
+}
+
+// TestRootKeyFixtures pins cross-language parity against the shared fixture
+// that the future Rust engine consumes. Keep this table and the one above in
+// sync; the fixture is the contract, the inline table is the local quick check.
+func TestRootKeyFixtures(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testkit", "fixtures", "root-key", "vectors.json"))
+	if err != nil {
+		t.Fatalf("read root-key fixtures: %v", err)
+	}
+	var file struct {
+		Format           string `json:"format"`
+		Kind             string `json:"kind"`
+		AppDir           string `json:"app_dir"`
+		RootsComponent   string `json:"roots_component"`
+		StateDirTemplate string `json:"state_dir_template"`
+		Vectors          []struct {
+			Path string `json:"path"`
+			Key  string `json:"key"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("decode root-key fixtures: %v", err)
+	}
+	if file.Format != "pds-fixture/v1" || file.Kind != "root-key-vectors" {
+		t.Fatalf("fixture envelope = %s/%s", file.Format, file.Kind)
+	}
+	if len(file.Vectors) == 0 {
+		t.Fatal("root-key fixture has no vectors")
+	}
+	if file.AppDir != "proton-drive-sync" || file.RootsComponent != "roots" {
+		t.Errorf("layout = %q/%q", file.AppDir, file.RootsComponent)
+	}
+	if file.StateDirTemplate != "$XDG_DATA_HOME/proton-drive-sync/roots/<key>" {
+		t.Errorf("state_dir_template = %q", file.StateDirTemplate)
+	}
+	for _, v := range file.Vectors {
+		if got := RootKey(v.Path); got != v.Key {
+			t.Errorf("RootKey(%q) = %s, want fixture %s", v.Path, got, v.Key)
+		}
+	}
+
+	// The per-root state directory is <app data>/roots/<key>.
+	dir := EngineStateDir("/tmp/some-root")
+	if got, want := filepath.Base(dir), "9a5ef5e02f90ead6"; got != want {
+		t.Errorf("EngineStateDir base = %q, want %q", got, want)
+	}
+	if got, want := filepath.Base(filepath.Dir(dir)), "roots"; got != want {
+		t.Errorf("EngineStateDir parent = %q, want %q", got, want)
 	}
 }

@@ -215,8 +215,9 @@ type Layout struct {
 
 // PrepareLayout creates the sync root (before canonicalizing, so first
 // launch on a fresh machine works), the external state dir, adopts a legacy
-// in-root state DB when present (verified copy, then the original is
-// removed), and writes the root marker. Never deletes content.
+// in-root state DB when present (consistent SQLite snapshot including
+// recoverable WAL, verified, then the original is removed), and writes the
+// root marker. Never deletes content.
 func PrepareLayout(root string) (*Layout, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, fmt.Errorf("create sync root %s: %w", root, err)
@@ -236,18 +237,8 @@ func PrepareLayout(root string) (*Layout, error) {
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		legacyDB := filepath.Join(canonical, stateDirName, "state.db")
 		if fi, err := os.Stat(legacyDB); err == nil && fi.Mode().IsRegular() {
-			if err := copyFileBytes(legacyDB, dbPath); err != nil {
+			if err := adoptLegacyDB(legacyDB, dbPath); err != nil {
 				return nil, fmt.Errorf("adopting state DB from %s to %s: %w", legacyDB, dbPath, err)
-			}
-			for _, suffix := range []string{"-wal", "-shm"} {
-				_ = os.Remove(legacyDB + suffix)
-			}
-			if !VerifyDBFile(dbPath) {
-				_ = os.Remove(dbPath)
-				return nil, fmt.Errorf("adopted state DB at %s did not verify; keeping the original at %s", dbPath, legacyDB)
-			}
-			if err := os.Remove(legacyDB); err != nil {
-				return nil, fmt.Errorf("removing adopted legacy state DB %s: %w", legacyDB, err)
 			}
 			adopted = true
 			log.Printf("mode: adopted legacy in-root state DB %s -> %s", legacyDB, dbPath)
@@ -444,15 +435,26 @@ func isInternalPath(rel string) bool {
 		rel == vfsBackingDir || strings.HasPrefix(rel, vfsBackingDir+"/")
 }
 
-// isTempFile matches the exact generated shapes: *.pds-part and
-// *.pdstmp-<uuid36>; user files merely containing a marker sync normally.
+// isTempFile matches only .pds-<40 lowercase hex>.pds-part and
+// *.pdstmp-<uuid36>; a bare .pds-part suffix is a normal user file.
 func isTempFile(rel string) bool {
 	name := rel
 	if i := strings.LastIndex(rel, "/"); i >= 0 {
 		name = rel[i+1:]
 	}
-	if strings.HasSuffix(name, ".pds-part") {
-		return true
+	if after, ok := strings.CutPrefix(name, ".pds-"); ok {
+		if hash, ok := strings.CutSuffix(after, ".pds-part"); ok && len(hash) == 40 {
+			isTemp := true
+			for _, b := range []byte(hash) {
+				if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+					isTemp = false
+					break
+				}
+			}
+			if isTemp {
+				return true
+			}
+		}
 	}
 	i := strings.LastIndex(name, ".pdstmp-")
 	if i <= 0 {
@@ -539,17 +541,72 @@ func sha1File(path string) (string, uint64, error) {
 	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
-func copyFileBytes(from, to string) error {
-	src, err := os.Open(from)
+// adoptLegacyDB copies a legacy in-root state DB into the external state dir
+// with a consistent SQLite snapshot, then removes the legacy files.
+//
+// A plain file copy is unsafe for a WAL-mode database: committed rows can
+// still live in <db>-wal (event cursor, guard metadata, pending tombstones).
+// Copying only the main file and deleting the sidecars loses them, so a
+// crash/rollback resume re-downloads and forgets pending deletes. VACUUM INTO
+// makes SQLite read the DB (including any recoverable WAL) and write a
+// self-contained snapshot. We write to a temporary file, verify it, sync it,
+// and rename it into place before dropping the original; a crash at any point
+// leaves either the legacy DB or the verified snapshot usable, never a
+// partial state.db.
+func adoptLegacyDB(legacyDB, dbPath string) error {
+	stateDir := filepath.Dir(dbPath)
+	temp := filepath.Join(stateDir, ".state.db.adopting")
+	// A previous crash may have left a partial temp file; it is never the
+	// live DB, so discarding it and any sidecars is safe.
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		_ = os.Remove(temp + suffix)
+	}
+
+	conn, err := sql.Open("sqlite", legacyDB)
 	if err != nil {
 		return err
 	}
-	defer src.Close()
-	dst, err := os.Create(to)
+	conn.SetMaxOpenConns(1)
+	_, err = conn.Exec("PRAGMA busy_timeout = 5000")
+	if err == nil {
+		_, err = conn.Exec("VACUUM INTO ?", temp)
+	}
+	closeErr := conn.Close()
 	if err != nil {
+		_ = os.Remove(temp)
 		return err
 	}
-	defer dst.Close()
-	_, err = io.Copy(dst, src)
-	return err
+	if closeErr != nil {
+		_ = os.Remove(temp)
+		return closeErr
+	}
+
+	if !VerifyDBFile(temp) {
+		_ = os.Remove(temp)
+		return fmt.Errorf("adopted state DB at %s did not verify; keeping the original at %s", dbPath, legacyDB)
+	}
+	if file, err := os.Open(temp); err == nil {
+		_ = file.Sync()
+		_ = file.Close()
+	}
+	if err := os.Rename(temp, dbPath); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(temp + suffix)
+	}
+	// Best effort: make the rename durable before removing the source.
+	if dir, err := os.Open(stateDir); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+
+	if err := os.Remove(legacyDB); err != nil {
+		return fmt.Errorf("removing adopted legacy state DB %s: %w", legacyDB, err)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(legacyDB + suffix)
+	}
+	return nil
 }

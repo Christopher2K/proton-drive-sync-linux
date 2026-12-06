@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -205,8 +206,13 @@ type Engine struct {
 	state EngineState
 	guard *guard.DeleteGuard
 
-	bufferedEvents      []*sidecar.DriveEvent
-	scopeID             string
+	bufferedEvents []*sidecar.DriveEvent
+	scopeID        string
+	// selfHeads remembers the remote SHA-1 each node received from THIS
+	// engine's uploads (oldest → newest). It lets event echoes be recognised
+	// as our own head instead of a remote change: an echo of an older upload
+	// must never re-download over a newer local revision (W6 self-event).
+	selfHeads           map[string][]string
 	approvedTombstones  map[string]bool
 	retryAt             map[string]time.Time
 	vanishedWrites      map[string]time.Time
@@ -390,6 +396,7 @@ func New(api sidecar.API, notifications <-chan sidecar.Notification, store Store
 		watchLocal:         cfg.WatchLocalWrites,
 		notifications:      notifications,
 		backlog:            nil,
+		selfHeads:          make(map[string][]string),
 		cmdCh:              cmdCh,
 		state:              StateRunning,
 		guard:              guard.Default(),
@@ -621,6 +628,20 @@ func (e *Engine) recoverInterruptedTransfers() error {
 	for _, row := range stuck {
 		abs := toAbs(e.contentRoot(), row.LocalPath)
 		if !isRegularFile(abs) {
+			// Only a genuine ENOENT may authorize this recovery tombstone:
+			// it is pre-approved and therefore bypasses the mass-delete
+			// guard. A path that still exists, or a stat that failed for
+			// another reason, is not evidence of a deletion — re-queue the
+			// row for normal reconciliation instead.
+			if _, lerr := lstatDelete(abs); !isAbsentError(lerr) {
+				if lerr == nil {
+					e.log.Printf("recovering upload whose path is not a regular file; re-queueing: %s", row.LocalPath)
+				} else {
+					e.log.Printf("recovering upload whose file state is unknown (%v); re-queueing: %s", lerr, row.LocalPath)
+				}
+				_ = e.db.SetSyncState(row.LocalPath, db.StateDirty)
+				continue
+			}
 			e.log.Printf("recovering upload whose file vanished; queuing delete: %s", row.LocalPath)
 			_ = e.db.AddTombstone(&db.Tombstone{
 				LocalPath: row.LocalPath, NodeUID: row.NodeUID, DeletedAt: nowUnix(),
@@ -659,7 +680,9 @@ func (e *Engine) sweepTemps(dir string) {
 				stack = append(stack, p)
 				continue
 			}
-			if strings.HasSuffix(entry.Name(), ".pds-part") {
+			// Only the exact engine-owned hashed temp shape is swept. A user
+			// file that merely ends in `.pds-part` must never be deleted.
+			if isEnginePartTempName(entry.Name()) {
 				_ = os.Remove(p)
 			}
 		}
@@ -1005,16 +1028,42 @@ func isInternalPath(rel string) bool {
 		rel == VFSBackingDir || strings.HasPrefix(rel, VFSBackingDir+"/")
 }
 
-// isTempFile matches transient transfer temps exactly (*.pds-part,
-// *.pdstmp-<uuid>); user files containing the markers sync normally.
+// isTempFile matches transient transfer temps exactly; a user file is never
+// suppressed merely because it ends in `.pds-part`.
+//
+// The engine-owned download prefix is `.pds-<40 lowercase hex>.pds-part`;
+// the sidecar appends `.pdstmp-<uuid36>` while a download is in flight.
 func isTempFile(rel string) bool {
 	name := rel
 	if i := strings.LastIndex(rel, "/"); i >= 0 {
 		name = rel[i+1:]
 	}
-	if strings.HasSuffix(name, ".pds-part") {
-		return true
+	return isEnginePartTempName(name) || isSidecarDownloadTempName(name)
+}
+
+// isEnginePartTempName reports whether a single name is the exact hashed
+// download temp this engine creates. Startup sweeping uses this predicate,
+// so `user.pds-part` (or any other user file that merely carries the suffix)
+// is never deleted.
+func isEnginePartTempName(name string) bool {
+	rest, ok := strings.CutPrefix(name, ".pds-")
+	if !ok {
+		return false
 	}
+	hash, ok := strings.CutSuffix(rest, ".pds-part")
+	if !ok || len(hash) != 40 {
+		return false
+	}
+	for i := 0; i < len(hash); i++ {
+		b := hash[i]
+		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSidecarDownloadTempName(name string) bool {
 	i := strings.LastIndex(name, ".pdstmp-")
 	if i <= 0 {
 		return false
@@ -1068,40 +1117,64 @@ func retryBackoff(base time.Duration, count int64) time.Duration {
 	return d
 }
 
+// Filesystem seams for the local reconciliation and delete paths. They are
+// variables so deterministic tests can inject read_dir/lstat failures
+// (EACCES, EIO, ENOTCONN, ...) that a test cannot reliably reproduce with real
+// filesystem permissions. Production always uses the os implementations.
+var (
+	lstatClassify = os.Lstat
+	readDirScan   = os.ReadDir
+	lstatDelete   = os.Lstat
+)
+
+// isAbsentError reports whether err proves the path is genuinely absent
+// (ENOENT). Any other error — EACCES, EIO, ENOTCONN, a malformed path, ... —
+// leaves the on-disk state unknown and must never be treated as a deletion.
+func isAbsentError(err error) bool {
+	return err != nil && errors.Is(err, fs.ErrNotExist)
+}
+
 // classifyLocalEntry decides what the pipeline does with an on-disk entry
-// (never follows symlinks; specials are reported, not hashed).
+// (never follows symlinks; specials are reported, not hashed). Only ENOENT
+// maps to entryMissing: a failed stat for any other reason is unknown, not an
+// absence, so reconciliation must not synthesize a delete from it.
 type localEntry int
 
 const (
 	entryDir localEntry = iota
 	entryFile
-	entryMissing
+	entryMissing // Lstat reported the path does not exist (ENOENT)
+	entrySpecial // present, but not a regular file or directory
+	entryUnknown // Lstat failed for a reason other than ENOENT
 )
 
-// classifySpecial returns ("", kind) when the entry is special.
+// classifyLocalEntry returns (entrySpecial, kind) when the entry is special.
 func classifyLocalEntry(path string) (localEntry, string) {
-	fi, err := os.Lstat(path)
+	fi, err := lstatClassify(path)
 	if err != nil {
-		return entryMissing, ""
+		if isAbsentError(err) {
+			return entryMissing, ""
+		}
+		return entryUnknown, ""
 	}
 	mode := fi.Mode()
 	switch {
 	case mode&os.ModeSymlink != 0:
-		return entryMissing, "symbolic link"
+		return entrySpecial, "symbolic link"
 	case mode.IsDir():
 		return entryDir, ""
 	case mode.IsRegular():
 		return entryFile, ""
 	case mode&os.ModeNamedPipe != 0:
-		return entryMissing, "FIFO"
+		return entrySpecial, "FIFO"
 	case mode&os.ModeSocket != 0:
-		return entryMissing, "socket"
+		return entrySpecial, "socket"
 	case mode&os.ModeDevice != 0 && mode&os.ModeCharDevice == 0:
-		return entryMissing, "block device"
+		return entrySpecial, "block device"
 	case mode&os.ModeDevice != 0:
-		return entryMissing, "character device"
+		return entrySpecial, "character device"
 	default:
-		return entryMissing, "special file"
+		return entrySpecial, "special file"
 	}
 }
 

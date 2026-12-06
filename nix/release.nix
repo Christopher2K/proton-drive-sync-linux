@@ -2,8 +2,9 @@
 #
 # The Nix package installs the self-contained tree produced by the release
 # workflow (`nsh package --target linux` + `packaging/linux/stage-nsh.sh`):
-# the NSH runner, its `nsh/` bundle, the Go engine and the vendored Node
-# sidecar. It does not rebuild the NSH runner inside the Nix sandbox:
+# the NSH runner, its `nsh/` bundle, both sync engines (Rust default, Go
+# rollback), and the vendored Node sidecar. It does not rebuild the NSH runner
+# inside the Nix sandbox:
 # `nsh package` drives Cargo, which resolves the ~650-crate NSH runtime from
 # crates.io (the generated `.nsh/rust/Cargo.lock` has ~6.7k lines and 648
 # packages), and the repository vendors none of it. Nix's sandbox has no

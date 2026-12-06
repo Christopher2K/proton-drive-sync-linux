@@ -292,7 +292,7 @@ func TestSoakCrashInterruptedTransferRecovery(t *testing.T) {
 	}()
 
 	// Plant crash leftovers: a stale temp and a row stuck mid-upload.
-	if err := os.WriteFile(filepath.Join(root, ".pds-abc123.pds-part"), []byte("stale"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part"), []byte("stale"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	{
@@ -344,7 +344,7 @@ func TestSoakCrashInterruptedTransferRecovery(t *testing.T) {
 		c, _ := handle.FileContent(uid)
 		return string(c) == "revision-in-flight"
 	})
-	if _, err := os.Stat(filepath.Join(root, ".pds-abc123.pds-part")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part")); !os.IsNotExist(err) {
 		t.Fatal("stale temp not swept")
 	}
 	// Recovery never trashes (the guard never trips on it).
@@ -664,7 +664,7 @@ func soakPlaceholderCrashInterruptedTransferRecovery(t *testing.T) {
 
 	// Plant crash leftovers: a stale temp in the backing cache and a row
 	// stuck mid-upload.
-	staleTemp := filepath.Join(backing, ".pds-abc123.pds-part")
+	staleTemp := filepath.Join(backing, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part")
 	if err := os.MkdirAll(backing, 0o755); err != nil {
 		t.Fatal(err)
 	}

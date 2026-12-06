@@ -23,21 +23,42 @@ import (
 // fsEvent is one raw watcher event (path + coarse op).
 type fsEvent struct {
 	Path string
-	Op   string // "create" | "write" | "remove" | "rename" | "chmod"
+	Op   string // "create" | "write" | "remove" | "rename" | "chmod" | "overflow"
 }
+
+const (
+	// fsOverflowOp is a synthetic batch marker: the coalescing buffer hit its
+	// bound, so the engine must reconcile from disk instead of trusting the
+	// (deliberately discarded) path set. The marker is never dropped silently.
+	fsOverflowOp = "overflow"
+
+	// defaultWatcherDeferredLimit bounds the number of distinct paths held
+	// while the engine is busy inside a transfer. Paths coalesce, so a file
+	// edited thousands of times costs one entry; only a genuinely huge
+	// working set can reach the limit. On overflow the path set is discarded
+	// but an explicit overflow marker asks the engine to reconcile the whole
+	// local tree, so memory stays bounded without losing changes silently.
+	defaultWatcherDeferredLimit = 1 << 17 // 131072 distinct paths
+)
 
 // watcher is the managed recursive watcher.
 type watcher struct {
-	fw        *fsnotify.Watcher
-	root      string
-	mu        sync.Mutex
-	watched   map[string]bool
-	out       chan<- []fsEvent
-	pending   map[string]fsEvent
-	timer     *time.Timer
-	debounce  time.Duration
-	closed    chan struct{}
-	closeOnce sync.Once
+	fw       *fsnotify.Watcher
+	root     string
+	mu       sync.Mutex
+	watched  map[string]bool
+	out      chan<- []fsEvent
+	pending  map[string]fsEvent // events inside the current debounce window
+	deferred map[string]fsEvent // coalesced events awaiting delivery
+	// overflow is set when deferred exceeds deferredLimit; the next delivery
+	// is an fsOverflowOp marker instead of the discarded path set.
+	overflow      bool
+	deferredLimit int
+	wake          chan struct{}
+	timer         *time.Timer
+	debounce      time.Duration
+	closed        chan struct{}
+	closeOnce     sync.Once
 }
 
 // startWatcher attaches recursive watches and starts the debounce pump.
@@ -47,13 +68,16 @@ func (e *Engine) startWatcher(out chan<- []fsEvent) (*watcher, error) {
 		return nil, err
 	}
 	w := &watcher{
-		fw:       fw,
-		root:     e.root,
-		watched:  make(map[string]bool),
-		out:      out,
-		pending:  make(map[string]fsEvent),
-		debounce: 500 * time.Millisecond,
-		closed:   make(chan struct{}),
+		fw:            fw,
+		root:          e.root,
+		watched:       make(map[string]bool),
+		out:           out,
+		pending:       make(map[string]fsEvent),
+		deferred:      make(map[string]fsEvent),
+		deferredLimit: defaultWatcherDeferredLimit,
+		wake:          make(chan struct{}, 1),
+		debounce:      500 * time.Millisecond,
+		closed:        make(chan struct{}),
 	}
 	// Watch every existing directory (recursive by hand).
 	if err := w.watchTree(e.root); err != nil {
@@ -61,6 +85,7 @@ func (e *Engine) startWatcher(out chan<- []fsEvent) (*watcher, error) {
 		return nil, err
 	}
 	go w.pump()
+	go w.deliver()
 	return w, nil
 }
 
@@ -192,27 +217,89 @@ func (w *watcher) handleRaw(ev fsnotify.Event) {
 	w.mu.Unlock()
 }
 
-// flush emits the pending batch (stable order) and resets the window.
+// flush moves the pending debounce window into the coalescing delivery
+// queue. Delivery itself is asynchronous: the pump must never block on the
+// engine, because runTransfer can hold the engine for the whole duration of
+// an upload/download and the pump still has to read fsnotify events (a
+// blocked pump would let the kernel event queue overflow and drop events).
 func (w *watcher) flush() {
 	w.mu.Lock()
-	events := make([]fsEvent, 0, len(w.pending))
-	for _, ev := range w.pending {
-		events = append(events, ev)
-	}
-	w.pending = make(map[string]fsEvent)
-	w.mu.Unlock()
-	if len(events) == 0 {
+	if len(w.pending) == 0 {
+		w.mu.Unlock()
 		return
 	}
-	sort.Slice(events, func(i, j int) bool { return events[i].Path < events[j].Path })
-	batch := make([]fsEvent, len(events))
-	copy(batch, events)
-	select {
-	case w.out <- batch:
-	default:
-		// Never block the pump; the engine refills its view by scanning on
-		// the next batch (same recovery the debouncer's overflow provides).
+	for path, ev := range w.pending {
+		// Latest event per path wins, exactly like the debounce window;
+		// extending the window across a held transfer keeps the newest op.
+		w.deferred[path] = ev
 	}
+	w.pending = make(map[string]fsEvent)
+	limit := w.deferredLimit
+	if limit <= 0 {
+		limit = defaultWatcherDeferredLimit
+	}
+	if len(w.deferred) > limit {
+		// Bounded-memory fallback: discard the coalesced path set and ask
+		// the engine for a full local reconciliation. This is explicit and
+		// lossless at the tree level; ordinary loads never reach the limit.
+		w.deferred = make(map[string]fsEvent)
+		w.overflow = true
+	}
+	w.mu.Unlock()
+	w.kick()
+}
+
+// kick wakes the delivery goroutine (coalescing multiple wake-ups).
+func (w *watcher) kick() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// deliver drains deferred batches into the engine channel. It may block
+// while the engine is inside a transfer; that is expected and harmless —
+// the pump and the debounce coalescer keep running, and nothing is dropped.
+func (w *watcher) deliver() {
+	for {
+		select {
+		case <-w.closed:
+			return
+		case <-w.wake:
+		}
+		for {
+			batch, ok := w.takeBatch()
+			if !ok {
+				break
+			}
+			select {
+			case w.out <- batch:
+			case <-w.closed:
+				return
+			}
+		}
+	}
+}
+
+// takeBatch snapshots the coalesced working set in stable path order.
+func (w *watcher) takeBatch() ([]fsEvent, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.overflow {
+		w.overflow = false
+		w.deferred = make(map[string]fsEvent)
+		return []fsEvent{{Op: fsOverflowOp}}, true
+	}
+	if len(w.deferred) == 0 {
+		return nil, false
+	}
+	batch := make([]fsEvent, 0, len(w.deferred))
+	for _, ev := range w.deferred {
+		batch = append(batch, ev)
+	}
+	w.deferred = make(map[string]fsEvent)
+	sort.Slice(batch, func(i, j int) bool { return batch[i].Path < batch[j].Path })
+	return batch, true
 }
 
 func (w *watcher) close() {

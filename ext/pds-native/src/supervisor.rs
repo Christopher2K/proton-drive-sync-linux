@@ -432,7 +432,7 @@ impl EngineCore {
         let Some(binary) = binary else {
             self.fail_start(
                 generation,
-                "Could not find the sync engine binary. Set PDS_ENGINE_BIN or install pds-engine-go next to the app."
+                "Could not find the sync engine binary. Set PDS_ENGINE_BIN or install pds-engine (or pds-engine-go) next to the app."
                     .to_owned(),
             );
             return;
@@ -914,8 +914,9 @@ impl EngineCore {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection.clone());
 
-            // Every connection is handshaken: Phase 0A answers with a
-            // Snapshot, and legacy engines ignore the command.
+            // Every connection is handshaken: both current engines answer
+            // with a Snapshot; an engine that ignores Hello still works
+            // through the legacy update stream.
             let _ = write_connection(&connection, &WireCommand::Hello);
             self.mark_connected(session.generation);
             let mut tracker = SequenceTracker {
@@ -1166,9 +1167,8 @@ struct Connection {
 /// How long the bridge waits for a requested Snapshot before asking again.
 const SNAPSHOT_RETRY: Duration = Duration::from_secs(2);
 
-/// Tracks the engine's own instance/sequence. Phase 0A stamps every broadcast
-/// update with them; a gap asks for a fresh Snapshot instead of inferring the
-/// missed state.
+/// Tracks the engine's own instance/sequence. Every broadcast update carries
+/// them; a gap asks for a fresh Snapshot instead of inferring the missed state.
 #[derive(Default)]
 struct SequenceTracker {
     instance: Option<String>,
@@ -1912,26 +1912,54 @@ mod tests {
         assert_eq!(error.code(), "ERR_ENGINE_ALREADY_RUNNING");
     }
 
-    /// Optional real-engine smoke. Build `pds-engine-go` first and run with
-    /// `PDS_REAL_ENGINE_BIN=/path/to/pds-engine-go cargo test --lib
+    /// Optional real-engine smoke. Build the engine first and run with
+    /// `PDS_REAL_ENGINE_BIN=/path/to/pds-engine cargo test --lib
     /// real_engine_smoke -- --ignored --nocapture`.
     ///
-    /// The engine is pointed at an isolated root/socket with a deliberately
-    /// missing sidecar command, so it uses its protocol stub and no real
-    /// Proton/SDK process starts.
+    /// The engine is pointed at an isolated root/socket/XDG tree. It
+    /// deliberately fails loudly when its sidecar is missing, so this test
+    /// supplies an isolated scripted sidecar. No real Proton/SDK process or
+    /// production state is used.
     #[test]
     #[ignore = "requires PDS_REAL_ENGINE_BIN and an isolated root"]
     fn real_engine_smoke() {
         let binary = env::var_os("PDS_REAL_ENGINE_BIN").expect("PDS_REAL_ENGINE_BIN");
+        let isolated = tempfile::tempdir().expect("isolated state dir");
+        let sidecar = write_scripted_sidecar(isolated.path());
         let mut harness = Harness::tuned("ignored", |config| {
             config.binary_override = Some(PathBuf::from(binary));
-            config.extra_env.push((
-                "PDS_SIDECAR_CMD".to_owned(),
-                "/definitely/not/a/sidecar".to_owned(),
-            ));
+            config.extra_env.extend([
+                ("PDS_SIDECAR_CMD".to_owned(), sidecar.display().to_string()),
+                // Keep this smoke on the mirror path: it exercises the engine
+                // process/wire boundary, not the host's FUSE availability.
+                ("PDS_SYNC_MODE".to_owned(), "mirror".to_owned()),
+                (
+                    "XDG_DATA_HOME".to_owned(),
+                    isolated.path().join("data").display().to_string(),
+                ),
+                (
+                    "HOME".to_owned(),
+                    isolated.path().join("home").display().to_string(),
+                ),
+            ]);
         });
         let start = harness.start();
-        let events = events_until(&mut harness.receiver, |event| event.snapshot.is_some());
+        let mut saw_snapshot = false;
+        let mut saw_signed_out = false;
+        let events = events_until(&mut harness.receiver, |event| {
+            saw_snapshot |= event.snapshot.is_some();
+            // The auth gate may finish before the adapter connects, in which
+            // case the first Snapshot already carries the signed-out state.
+            saw_signed_out |= event
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.auth.state == "signed_out")
+                || event
+                    .update
+                    .as_ref()
+                    .is_some_and(|update| update.update == "AuthRequired");
+            saw_snapshot && saw_signed_out
+        });
         let snapshot = events
             .iter()
             .find_map(|event| event.snapshot.as_ref())
@@ -1939,10 +1967,10 @@ mod tests {
         assert_eq!(snapshot.protocol, 1);
         assert!(!snapshot.instance.is_empty());
         assert!(snapshot.seq.parse::<u64>().is_ok());
-        assert!(matches!(
-            snapshot.auth.state.as_str(),
-            "signed_out" | "signed_in" | "unknown"
-        ));
+        assert!(
+            saw_signed_out,
+            "the isolated sidecar must answer auth.status as signed out"
+        );
         assert!(
             events
                 .iter()
@@ -1950,6 +1978,35 @@ mod tests {
         );
         harness.core.stop_blocking().unwrap();
         assert_process_gone(start.pid.expect("pid"));
+    }
+
+    /// A std-only stand-in for the Node SDK sidecar. It answers the runtime's
+    /// startup `auth.status` RPC as signed out and keeps its stdin open until
+    /// the engine shuts it down.
+    fn write_scripted_sidecar(directory: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = directory.join("scripted-sidecar.sh");
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"auth.status"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"loggedIn":false,"email":null}}\n' "$id"
+            ;;
+        *)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+            ;;
+    esac
+done
+"#;
+        fs::write(&path, script).expect("write scripted sidecar");
+        let mut permissions = fs::metadata(&path)
+            .expect("scripted sidecar metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).expect("chmod scripted sidecar");
+        path
     }
 
     fn assert_process_gone(pid: u32) {

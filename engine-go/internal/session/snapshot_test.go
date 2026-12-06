@@ -312,3 +312,121 @@ func TestSnapshotAndInboxLargeFraming(t *testing.T) {
 		t.Fatalf("large snapshot inbox = %+v", snap.InboxSnapshot)
 	}
 }
+
+// ---- Shared language-neutral fixtures (testkit/fixtures) -------------------
+
+const snapshotFixtureRoot = "../../../testkit/fixtures/protocol/snapshots.json"
+
+type snapshotFixture struct {
+	Name string `json:"name"`
+	Line string `json:"line"`
+}
+
+func loadSnapshotFixture(t *testing.T, name string) snapshotFixture {
+	t.Helper()
+	data, err := os.ReadFile(snapshotFixtureRoot)
+	if err != nil {
+		t.Fatalf("read snapshot fixtures: %v", err)
+	}
+	var file struct {
+		Format string            `json:"format"`
+		Kind   string            `json:"kind"`
+		Cases  []snapshotFixture `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("decode snapshot fixtures: %v", err)
+	}
+	if file.Format != "pds-fixture/v1" || file.Kind != "protocol-snapshots" {
+		t.Fatalf("fixture envelope = %s/%s", file.Format, file.Kind)
+	}
+	for _, c := range file.Cases {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("snapshot fixture %q not found", name)
+	return snapshotFixture{}
+}
+
+// assertSameSnapshotJSON compares two protocol lines as JSON values so key
+// order is irrelevant but every present/absent key and value type matters.
+func assertSameSnapshotJSON(t *testing.T, got []byte, want string) {
+	t.Helper()
+	var gotValue, wantValue any
+	if err := json.Unmarshal(got, &gotValue); err != nil {
+		t.Fatalf("decode produced snapshot: %v\n%s", err, got)
+	}
+	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
+		t.Fatalf("decode fixture snapshot: %v\n%s", err, want)
+	}
+	gotJSON, _ := json.Marshal(gotValue)
+	wantJSON, _ := json.Marshal(wantValue)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("snapshot mismatch:\n got %s\nwant %s", got, want)
+	}
+}
+
+func marshalSnapshot(t *testing.T, sess *Session) []byte {
+	t.Helper()
+	line, err := json.Marshal(sess.snapshotLocked())
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	return line
+}
+
+// The Go producer must emit the shared initial Snapshot exactly: no status
+// section until the first Status, and empty replace-only sections.
+func TestInitialSnapshotMatchesSharedFixture(t *testing.T) {
+	fixture := loadSnapshotFixture(t, "initial-no-status")
+	sess := New(Config{}, newStubBackend())
+	sess.instance = "fixture-instance"
+	sess.seq = 0
+	assertSameSnapshotJSON(t, marshalSnapshot(t, sess), fixture.Line)
+}
+
+// A pending LoginUrl folds into the Snapshot at the next sequence without a
+// status section.
+func TestLoginPendingSnapshotMatchesSharedFixture(t *testing.T) {
+	fixture := loadSnapshotFixture(t, "login-pending")
+	sess := New(Config{}, newStubBackend())
+	sess.instance = "fixture-instance"
+	sess.seq = 3
+	sess.broadcast(protocol.Update{
+		Update:   protocol.UpdLoginUrl,
+		URL:      "https://account.proton.me/desktop/login?app=drive",
+		UserCode: "ABCD-EFGH",
+	})
+	assertSameSnapshotJSON(t, marshalSnapshot(t, sess), fixture.Line)
+}
+
+// A running Snapshot mirrors the shared fixture: decimal-string counts/bytes,
+// cache_cap null for unlimited, and populated lifecycle/auth sections.
+func TestRunningSnapshotMatchesSharedFixture(t *testing.T) {
+	fixture := loadSnapshotFixture(t, "running-unlimited-cache")
+	sess := New(Config{}, newStubBackend())
+	sess.instance = "fixture-instance"
+	sess.seq = 812
+
+	sess.mu.Lock()
+	sess.applyUpdateLocked(protocol.Update{Update: protocol.UpdAuthOk, Email: "a@b.c"})
+	sess.applyUpdateLocked(protocol.Update{Update: protocol.UpdEngineStarted})
+	sess.applyUpdateLocked(protocol.Update{
+		Update:             protocol.UpdStatus,
+		State:              "running",
+		SyncedNodes:        3,
+		DirtyNodes:         0,
+		QueuedTombstones:   0,
+		ErroredNodes:       1,
+		ConflictedNodes:    2,
+		Mode:               protocol.ModePlaceholders,
+		CacheCap:           nil,
+		CacheUsed:          10737418240,
+		NeedsSignIn:        false,
+		SidecarUnavailable: false,
+	})
+	sess.applyUpdateLocked(protocol.Update{Update: protocol.UpdInbox})
+	sess.mu.Unlock()
+
+	assertSameSnapshotJSON(t, marshalSnapshot(t, sess), fixture.Line)
+}

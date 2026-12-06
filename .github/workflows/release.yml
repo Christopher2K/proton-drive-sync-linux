@@ -7,7 +7,8 @@ name: Release
 # the GTK 4.6 available on 22.04. Each job:
 #   1. builds the NSH app with the pinned `nsh package --target linux`;
 #   2. stages a self-contained /usr/lib/proton-drive-sync tree (runner + nsh/
-#      + Go engine + vendored Node sidecar) and the /usr/bin launcher;
+#      + Rust engine (default) + Go engine (one-release rollback) + vendored
+#      Node sidecar) and the /usr/bin launcher;
 #   3. publishes tarball, .deb, .rpm and checksums to a GitHub Release.
 #
 # MyGo remains in the tree as the production rollback path; this workflow
@@ -67,8 +68,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install Rust
+      - name: Install Rust (with the musl target for the release engine)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
 
       # NSH's `package` command bundles the app with Bun's tooling and builds
       # the pds-native Rust crate against GTK4/WebKitGTK 6.0 headers.
@@ -81,7 +84,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config \
+            build-essential pkg-config musl-tools \
             libglib2.0-dev libjson-glib-dev \
             libgtk-4-dev libwebkitgtk-6.0-dev \
             desktop-file-utils appstream
@@ -94,7 +97,8 @@ jobs:
             ~/.cargo/git
             target
             .nsh/rust/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock') }}
+            engine-rs/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-${{ hashFiles('ext/pds-native/Cargo.lock', 'engine-rs/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NSH_VERSION }}-
 
@@ -133,14 +137,26 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
 
-      - name: Build the Go engine
+      - name: Build the Go engine (rollback)
         run: |
           mkdir -p build
           CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
             -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
           test -x build/pds-engine-go
           build/pds-engine-go --help >/dev/null 2>&1
-          echo "engine smoke ok"
+          echo "Go engine smoke ok"
+
+      # Rust engine for the coexistence window. Rust is the packaged default;
+      # Go is staged beside it for the one-release rollback and selected with
+      # PDS_ENGINE_BIN. The release artifact must be portable: a GNU build
+      # from Nix carries a /nix/store interpreter and fails on a clean
+      # Ubuntu host after installation, so build the static musl target.
+      - name: Build the portable Rust engine (static musl, packaged default)
+        run: |
+          ./scripts/build-engine-rs-musl.sh --output build/pds-engine
+          test -x build/pds-engine
+          build/pds-engine --help >/dev/null 2>&1
+          echo "Portable Rust engine smoke ok"
 
       - name: Package the NSH app
         env:
@@ -156,12 +172,17 @@ jobs:
           version: ${{ steps.meta.outputs.version }}
         run: |
           ./packaging/linux/stage-nsh.sh \
-            "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
-            build/pds-engine-go \
-            sidecar \
-            staging \
-            "$version"
+            --package "$RUNNER_TEMP/nsh-package/Proton Drive Sync" \
+            --sidecar sidecar \
+            --staging staging \
+            --engine build/pds-engine \
+            --engine-go build/pds-engine-go \
+            --version "$version"
+          # The packaged launcher must default to Rust; Go stays explicit-only.
+          grep -qF "PDS_ENGINE_BIN:=\$app_dir/pds-engine}" \
+            staging/bin/proton-drive-sync
           ./packaging/linux/check-staging.sh staging "$version"
+          ./packaging/linux/smoke-staging.sh staging
 
       - name: Build the tarball
         env:
@@ -187,6 +208,13 @@ jobs:
             --config packaging/nfpm.yaml --packager deb --target dist/
           PDS_VERSION="$version" PDS_ARCH="$arch" /tmp/nfpm package \
             --config packaging/nfpm.yaml --packager rpm --target dist/
+
+      # Both engines must survive every archive format. `rpm -qpl` needs the
+      # rpm tool, which the Ubuntu image does not ship by default.
+      - name: Validate the release archives
+        run: |
+          sudo apt-get install -y --no-install-recommends rpm
+          ./packaging/linux/check-package.sh dist/*.tar.xz dist/*.deb dist/*.rpm
 
       - uses: actions/upload-artifact@v4
         with:

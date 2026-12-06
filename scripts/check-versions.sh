@@ -14,10 +14,13 @@
 #   mygo-shell/version.go             fallback when MyGo metadata is unavailable
 #   nix/package.nix                   version
 #   nix/sidecar.nix                   version
+#   nix/engine-rs.nix                 version (staged pds-engine derivation)
 #   nsh.json                          "version" and "build" (positive integer)
 #   nsh.lock                          local package versions/paths
 #   ext/pds-native/Cargo.toml         package version
 #   ext/pds-native/Cargo.lock         pds-native package version
+#   engine-rs/Cargo.toml              pds-engine package version
+#   engine-rs/Cargo.lock              pds-engine package version
 #
 # The NSH toolchain (0.7.x) is deliberately separate from the product
 # version. Its pin must agree in:
@@ -57,6 +60,7 @@ check "mygo-shell/mygo.json version" mygo-shell/mygo.json '"version": "'"$versio
 check "mygo-shell/version.go fallback" mygo-shell/version.go 'return "'"$version"'"'
 check "nix/package.nix version" nix/package.nix 'version = "'"$version"'";'
 check "nix/sidecar.nix version" nix/sidecar.nix 'version = "'"$version"'";'
+check "nix/engine-rs.nix version" nix/engine-rs.nix 'version = "'"$version"'";'
 
 # --- NSH app manifest, lock, and native crate --------------------------------
 python3 - "$version" <<'PY'
@@ -122,13 +126,13 @@ PY
 check "ext/pds-native/Cargo.toml package version" \
   ext/pds-native/Cargo.toml 'version = "'"$version"'"'
 
-cargo_lock_package_version() { # <package-name>
-  python3 - "$1" <<'PY'
+cargo_lock_package_version() { # <lockfile> <package-name>
+  python3 - "$1" "$2" <<'PY'
 import re
 import sys
 
-name = sys.argv[1]
-with open("ext/pds-native/Cargo.lock", encoding="utf-8") as handle:
+path, name = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as handle:
     text = handle.read()
 match = re.search(
     r'\[\[package\]\]\nname = "' + re.escape(name) + r'"\nversion = "([^"]+)"',
@@ -138,11 +142,20 @@ print(match.group(1) if match else "")
 PY
 }
 
-cargo_pds_version="$(cargo_lock_package_version pds-native)"
+cargo_pds_version="$(cargo_lock_package_version ext/pds-native/Cargo.lock pds-native)"
 [ -n "$cargo_pds_version" ] \
   || fail "could not read pds-native from ext/pds-native/Cargo.lock"
 [ "$cargo_pds_version" = "$version" ] \
   || fail "ext/pds-native/Cargo.lock pds-native is '$cargo_pds_version', want '$version'"
+
+check "engine-rs/Cargo.toml package version" \
+  engine-rs/Cargo.toml 'version = "'"$version"'"'
+
+cargo_engine_version="$(cargo_lock_package_version engine-rs/Cargo.lock pds-engine)"
+[ -n "$cargo_engine_version" ] \
+  || fail "could not read pds-engine from engine-rs/Cargo.lock"
+[ "$cargo_engine_version" = "$version" ] \
+  || fail "engine-rs/Cargo.lock pds-engine is '$cargo_engine_version', want '$version'"
 
 # --- NSH toolchain pin (separate from the product version) -------------------
 nsh_pin="$(python3 -c 'import json; print(json.load(open("nsh.json", encoding="utf-8"))["nsh"])')"
@@ -161,8 +174,8 @@ check "CI workflow NSH_VERSION" \
 check "ext/pds-native/Cargo.toml nsh-core pin" \
   ext/pds-native/Cargo.toml 'nsh-core = "='"$nsh_version"'"'
 
-cargo_nsh_core="$(cargo_lock_package_version nsh-core)"
-cargo_nsh_macros="$(cargo_lock_package_version nsh-macros)"
+cargo_nsh_core="$(cargo_lock_package_version ext/pds-native/Cargo.lock nsh-core)"
+cargo_nsh_macros="$(cargo_lock_package_version ext/pds-native/Cargo.lock nsh-macros)"
 [ "$cargo_nsh_core" = "$nsh_version" ] \
   || fail "ext/pds-native/Cargo.lock nsh-core is '$cargo_nsh_core', want '$nsh_version'"
 [ "$cargo_nsh_macros" = "$nsh_version" ] \

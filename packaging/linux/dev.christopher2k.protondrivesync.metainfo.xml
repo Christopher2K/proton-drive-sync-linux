@@ -5,13 +5,13 @@
   <project_license>MIT</project_license>
   <name>Proton Drive Sync</name>
   <summary>Sync a folder with Proton Drive (unofficial)</summary>
-  <developer>
+  <developer id="dev.christopher2k">
     <name>Christopher N. Katoyi Kaba</name>
   </developer>
   <description>
     <p>
       Proton Drive Sync keeps a local folder in sync with Proton Drive. It is a
-      native Linux desktop application with a Go sync engine and the official
+      native Linux desktop application with a Rust sync engine and the official
       Proton Drive SDK running in a bundled Node.js sidecar.
     </p>
     <p>
@@ -31,6 +31,6 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="@VERSION@"/>
+    <release version="@VERSION@" date="@RELEASE_DATE@"/>
   </releases>
 </component>

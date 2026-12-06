@@ -1,0 +1,26 @@
+[package]
+name = "pds-engine"
+version = "0.6.4"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+# Standalone by design: NSH and ext/pds-native generate/use their own workspaces.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+fuser = "0.18"
+getrandom = "0.3"
+libc = "0.2"
+notify = "8"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "net", "time", "sync", "signal", "io-util", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"
