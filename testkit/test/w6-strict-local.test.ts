@@ -36,15 +36,44 @@ function uploads(observation: ScenarioObservation): Record<string, unknown>[] {
  */
 function pumpStreamProjection(observation: ScenarioObservation) {
   const { engine: _engine, socket, ...rest } = observation;
+  const project = (updates: Record<string, unknown>[]) =>
+    updates.map((update, index) => ({
+      ...update,
+      ...(update.seq === undefined ? {} : { seq: String(index + 1) }),
+    }));
+  const activities = project(socket.updates.filter((update) => update.update === "Activity"));
+  const pumpUpdates = project(
+    socket.updates
+      .filter((update) => update.update !== "Activity")
+      .filter((update, index, updates) => {
+        if (update.update !== "Status" || index === 0) return true;
+        const previous = updates[index - 1];
+        if (previous.update !== "Status") return true;
+        // The periodic Status pump may repeat the same payload under load.
+        // Collapse only consecutive, byte-identical repeats, never a state change.
+        return JSON.stringify({ ...update, seq: null }) !==
+          JSON.stringify({ ...previous, seq: null });
+      }),
+  );
   return {
     ...rest,
     socket: {
       commands: socket.commands,
       protocolErrors: socket.protocolErrors,
-      activities: socket.updates.filter((update) => update.update === "Activity"),
-      pumpUpdates: socket.updates.filter((update) => update.update !== "Activity"),
+      activities,
+      pumpUpdates,
     },
   };
+}
+
+function expectContiguousSequence(observation: ScenarioObservation): void {
+  const updates = observation.socket.updates;
+  expect(updates.every((update) => update.seq !== undefined)).toBe(true);
+  expect(updates.map((update) => String(update.seq))).toEqual(
+    updates.map((_, index) => `<seq:${index + 1}>`),
+  );
+  const instance = updates[0]?.instance;
+  expect(updates.every((update) => update.instance === instance)).toBe(true);
 }
 
 test("strict local upload: deterministic payloads and per-stream order (mtime pinned)", async () => {
@@ -53,6 +82,7 @@ test("strict local upload: deterministic payloads and per-stream order (mtime pi
   const second = await runScenario(strictLocalUploadScenario, engine);
 
   for (const observation of [first, second]) {
+    expectContiguousSequence(observation);
     expect(observation.socket.protocolErrors).toEqual([]);
     expect(observation.cleanup).toEqual({
       workspaceRemoved: true,

@@ -116,10 +116,11 @@ in
     '';
   };
 
-  # `devenv test` — used locally and by CI. Runs the Rust engine leg, sidecar
-  # checks, the differential testkit, NSH checks/tests, and native
-  # formatting/compile checks in the pinned environment.
+  # `devenv test` — used locally and by CI. Installs the root Bun dependencies
+  # before running the Rust engine, sidecar, testkit, NSH, and native checks in
+  # the pinned environment.
   enterTest = ''
+    bun install --frozen-lockfile
     (cd engine-rs && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets)
     (cd sidecar && npm ci --no-audit --no-fund && npm run typecheck && npm test)
     bun test testkit/test
