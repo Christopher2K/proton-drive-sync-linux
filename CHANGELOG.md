@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.7.0 - 2026-12-06
+
+
+### Added
+
+- Migrate desktop shell to NSH
+- Nsh migration
+
+### Fixed
+
+- Harden hydration and session recovery (#71)
+- Allow quit to close the window (#70)
+- Prefer setuid fusermount3 on NixOS
+
+### Miscellaneous
+
+- Clean old go engine + ui code
+
+### Testing
+
+- Wait for folder move bookkeeping (#69)
+
 ## v0.6.4 - 2026-11-15
 
 
