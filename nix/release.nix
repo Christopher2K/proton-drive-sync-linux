@@ -12,10 +12,8 @@
 # See nix/package.nix.
 #
 # The release host publishes one tarball per platform from
-# .github/workflows/release.yml. Until it publishes this version, the hashes
-# below are Nix's fake-hash placeholder: `nix build .#proton-drive-sync`
-# downloads the asset and reports the real SRI hash, which must be pinned
-# here. For a local, unpublished NSH package use the override instead:
+# .github/workflows/release.yml. The published asset's SRI hash is pinned
+# below. For a local, unpublished NSH package use the override instead:
 #
 #   PDS_ARTIFACT=/path/to/app.tar.gz nix build --impure .#proton-drive-sync
 #
@@ -30,7 +28,7 @@
 let
   tag = "v${version}";
   baseUrl = "https://github.com/Christopher2K/proton-drive-sync-linux/releases/download/${tag}";
-  fakeHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  releaseHash = "sha256-ZmieFwPx4Li+UEOAa1QI5Nn8sY8GLErPDToMEQxVMrg=";
 
   mkArtifact =
     arch: hash:
@@ -47,6 +45,6 @@ in
 
   artifacts = {
     # Release tarball built by .github/workflows/release.yml.
-    x86_64-linux = mkArtifact "amd64" fakeHash;
+    x86_64-linux = mkArtifact "amd64" releaseHash;
   };
 }
