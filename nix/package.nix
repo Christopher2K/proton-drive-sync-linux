@@ -20,6 +20,7 @@
   gsettings-desktop-schemas,
   gtk4,
   libayatana-appindicator,
+  sqlite,
   webkitgtk_6_0,
 }:
 
@@ -77,6 +78,9 @@ let
     gsettings-desktop-schemas
     gtk4
     libayatana-appindicator
+    # The engine links the system SQLite (see nix/engine-rs.nix); autoPatchelf
+    # has to resolve and RPATH it like the other runtime libraries.
+    (lib.getLib sqlite)
     webkitgtk_6_0
   ];
 in

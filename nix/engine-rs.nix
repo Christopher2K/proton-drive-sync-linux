@@ -2,6 +2,11 @@
   lib,
   rustPlatform,
   self,
+  # SQLite headers/library for libsqlite3-sys' pkg-config fallback. rusqlite
+  # asks for its vendored (`bundled`) SQLite, but recent nixpkgs cargo does
+  # not propagate that feature to the crate's build script, so it links the
+  # system library instead of compiling sqlite3.c.
+  sqlite,
   # When true, request Rust's static CRT for the musl target. The Nix
   # pkgsCross.musl64 toolchain is dynamic by default; release artifacts must
   # not carry a /nix/store interpreter.
@@ -34,6 +39,11 @@ rustPlatform.buildRustPackage {
 
   # FUSE/process tests require /dev/fuse and fusermount3 (not sandboxable).
   doCheck = false;
+
+  # Back the pkg-config fallback described above; harmless if the vendored
+  # SQLite is bundled after all. The portable/musl release build keeps its
+  # Nix-free static contract and relies on the vendored crate instead.
+  buildInputs = lib.optionals (!portable) [ sqlite ];
 
   env = lib.optionalAttrs portable {
     # Target-only flags: host build scripts (proc macros) keep the default.
