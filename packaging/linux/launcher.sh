@@ -2,23 +2,21 @@
 # Launcher for the packaged NSH desktop shell.
 #
 # The NSH package output (runner + nsh/) lives in
-# `$PREFIX/lib/proton-drive-sync`, together with both sync engines and the
+# `$PREFIX/lib/proton-drive-sync`, together with the sync engine and the
 # vendored Node sidecar. That directory is deliberately outside the runner
 # binary so the package is a self-contained app tree:
 #
 #   /usr/lib/proton-drive-sync/
 #     ProtonDriveSync     NSH release runner
 #     nsh/                bundled JS/bytecode and app assets
-#     pds-engine          Rust sync engine (packaged default)
-#     pds-engine-go       Go sync engine (one-release rollback)
+#     pds-engine          Rust sync engine
 #     sidecar/            Node + Proton SDK (sibling discovery)
 #
 # This wrapper exists so packaging can set the environment the app needs
 # without relying on a login shell:
 #
-#   * PDS_ENGINE_BIN / PDS_SIDECAR_DIR point at the packaged siblings; Rust
-#     is the default, and a caller can roll back to Go by overriding
-#     PDS_ENGINE_BIN with $app_dir/pds-engine-go;
+#   * PDS_ENGINE_BIN / PDS_SIDECAR_DIR point at the packaged siblings; a
+#     caller can point PDS_ENGINE_BIN at a custom Rust build;
 #   * PDS_AUTOSTART_EXE makes the XDG autostart entry launch this wrapper
 #     (with --minimized), not the bare NSH runner;
 #   * PATH keeps the system Node/npm and fusermount3 visible to the engine;

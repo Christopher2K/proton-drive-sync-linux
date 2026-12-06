@@ -15,11 +15,10 @@ import { DEFAULT_ROOT, fakeSidecarEntry, typescriptRuntime, type FakeNode } from
 import type { EngineSocket, WireUpdate } from "../socket.ts";
 
 /**
- * Wave 3 local-pipeline differential scenarios.
+ * Wave 3 local-pipeline regression scenarios.
  *
- * These freeze the current Go bootstrap/initial-sync/watcher/local-upload
- * behavior that `engine-rs/src/engine/{bootstrap,initial_sync,watcher,
- * local_upload}.rs` port:
+ * These pin the Rust bootstrap/initial-sync/watcher/local-upload behavior in
+ * `engine-rs/src/engine/{bootstrap,initial_sync,watcher,local_upload}.rs`:
  *
  * - first-run remote enumeration plus local-only upload (empty local root is
  *   also proven to never trash remote content),
@@ -27,10 +26,6 @@ import type { EngineSocket, WireUpdate } from "../socket.ts";
  * - watcher readiness before local writes and the debounced create→edit
  *   revision pipeline,
  * - non-retryable upload failure surfacing as an errored node.
- *
- * They run against the Go reference today; the definitions are the future
- * Rust comparison through `runDifferentialScenario` once the engine adapter
- * exists.
  */
 
 const MIRROR_ENV = { PDS_SYNC_MODE: "mirror" } as const;
@@ -255,8 +250,8 @@ export const reservedAndTempFilterScenario: ScenarioDefinition = {
     await waitStatus(socket, (status) => Number(status.synced_nodes) === 1);
 
     // Temps are filtered by the watcher pipeline (the first-run scan only
-    // excludes engine-internal paths, matching the Go reference). Create one
-    // after startup and prove it never reaches `drive.upload`. Only the exact
+    // excludes engine-internal paths). Create one after startup and prove it
+    // never reaches `drive.upload`. Only the exact
     // engine-owned `.pds-<40 lowercase hex>.pds-part` shape is a temp; a bare
     // `.pds-part` suffix is a normal user file and must sync.
     writeFileSync(join(workspace.root, ".pds-da39a3ee5e6b4b0d3255bfef95601890afd80709.pds-part"), "temp");
@@ -290,8 +285,8 @@ export const watcherCreateEditScenario: ScenarioDefinition = {
   async run({ workspace, socket }) {
     writeFileSync(join(workspace.logsDir, "auth-gate"), "go");
     await socket.waitForUpdate("AuthOk");
-    // EngineStarted follows WaitForWatcher in the Go runtime, so writes below
-    // are guaranteed to be observed by inotify.
+    // EngineStarted follows WaitForWatcher, so writes below are guaranteed to
+    // be observed by inotify.
     await socket.waitForUpdate("EngineStarted", { timeoutMs: 30_000 });
     const transcriptPath = workspace.file("sidecar-calls.jsonl");
 

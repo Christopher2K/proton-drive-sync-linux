@@ -12,8 +12,8 @@
 //! - `$XDG_CONFIG_HOME/proton-drive-sync/settings.json` is the file the MyGo
 //!   shell reads and writes. Its shape is `{"sync_folder": "…"}`; unknown
 //!   keys are preserved when the NSH shell saves a new folder.
-//! - `$PDS_SYNC_ROOT` wins over the persisted folder, exactly as it does in
-//!   `mygo-shell/folder.go`.
+//! - `$PDS_SYNC_ROOT` wins over the persisted folder, exactly as it did in
+//!   the legacy MyGo shell.
 //!
 //! The persistent folder is validated the same way as the MyGo change-folder
 //! dialog: clean the path, reject a file at the path, create a missing folder,
@@ -264,7 +264,7 @@ fn settings_with(environment: &StartupEnvironment) -> StartupSettings {
     }
 }
 
-/// The settings file shape used by `mygo-shell/folder.go`. Unknown keys are
+/// The settings file shape used by the legacy MyGo shell. Unknown keys are
 /// kept so writing the sync folder from NSH does not discard other settings a
 /// later build may add.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -394,9 +394,10 @@ fn clean_sync_folder(input: &str) -> Result<PathBuf, FolderError> {
     Ok(cleaned)
 }
 
-/// A lexical version of Go's `filepath.Clean` on Linux: remove `.` and
-/// duplicate separators, collapse `a/..`, and keep leading `..` for relative
-/// paths. No filesystem access and no symlink resolution.
+/// A lexical path cleaner matching the legacy shell's `filepath.Clean`
+/// behavior: remove `.` and duplicate separators, collapse `a/..`, and keep
+/// leading `..` for relative paths. No filesystem access and no symlink
+/// resolution.
 fn clean_path(input: &str) -> PathBuf {
     let mut absolute = false;
     let mut segments: Vec<OsString> = Vec::new();

@@ -1,10 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { cleanupReferenceGoEngine, ensureReferenceGoEngine } from "../src/reference.ts";
+import {
+  cleanupReferenceRustEngine,
+  ensureReferenceRustEngine,
+} from "../src/reference.ts";
 import { observationFingerprint, runScenario, type ScenarioDefinition } from "../src/scenario.ts";
 import { w3RemoteScenarios } from "../src/scenarios/w3-remote.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
+  await cleanupReferenceRustEngine();
 });
 
 type Tables = NonNullable<Awaited<ReturnType<typeof runScenario>>["db"]>["tables"];
@@ -26,8 +29,8 @@ function cursor(observation: Awaited<ReturnType<typeof runScenario>>): string | 
 }
 
 async function runDeterministically(scenario: ScenarioDefinition) {
-  const binary = await ensureReferenceGoEngine();
-  const engine = { label: "go", binary };
+  const binary = await ensureReferenceRustEngine();
+  const engine = { label: "rust", binary };
   const first = await runScenario(scenario, engine);
   const second = await runScenario(scenario, engine);
   expect(observationFingerprint(second)).toBe(observationFingerprint(first));

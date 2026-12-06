@@ -13,7 +13,7 @@ export type SpawnOptions = {
 
 /**
  * A child process owned as a process group. `terminate` signals the whole
- * group so a Go engine's Node sidecar cannot be orphaned.
+ * group so the engine's Node sidecar cannot be orphaned.
  */
 export class ManagedProcess {
   readonly child: ChildProcess;

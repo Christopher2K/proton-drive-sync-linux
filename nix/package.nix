@@ -28,8 +28,8 @@
 # runtime from crates.io (~650 crates); the repository has no vendored registry
 # or cargo-deps pin, and a sandbox build cannot fetch them. The artifact is the
 # same self-contained tree the release workflow stages: NSH runner + nsh/
-# bundle, with the Rust default engine, the Go rollback engine, and the Node
-# sidecar supplied by this derivation.
+# bundle, with the Rust engine and the Node sidecar supplied by this
+# derivation.
 # nix/release.nix pins the assets; PDS_ARTIFACT overrides them locally.
 let
   # Single product version (mirrored to sidecar/package.json and the Nix
@@ -64,25 +64,9 @@ let
         inherit (artifact) url hash;
       };
 
-  # Headless Go sync engine (engine-go module, cmd is the only binary). It is
-  # staged as the one-release rollback engine; Rust is the packaged default.
-  engine = pkgs.buildGoModule {
-    pname = "pds-engine-go";
-    inherit version;
-    src = "${self}/engine-go";
-    vendorHash = "sha256-i03QaLgcKLCk6Dztwod6Pu1jL/+zW+dndwmy3Hy7GhM=";
-    ldflags = [
-      "-s"
-      "-w"
-    ];
-    env.CGO_ENABLED = "0";
-    doCheck = false;
-    subPackages = [ "cmd/pds-engine-go" ];
-  };
-
-  # Rust sync engine (engine-rs crate), the packaged default. Go stays beside
-  # it for the one-release rollback, selected through PDS_ENGINE_BIN (not a UI
-  # toggle).
+  # Rust sync engine (engine-rs crate), the packaged and only engine.
+  # PDS_ENGINE_BIN remains an optional custom-Rust override at runtime (not a
+  # UI toggle).
   engineRust = pkgs.callPackage ./engine-rs.nix { inherit self; };
 
   # Libraries NSH loads through its GTK4 host, directly or via dlopen.
@@ -166,14 +150,13 @@ stdenv.mkDerivation {
       exit 1
     fi
 
-    # Self-contained app tree: runner, its nsh/ bundle, both engines and the
+    # Self-contained app tree: runner, its nsh/ bundle, the engine and the
     # Node sidecar all sit beside each other. pds-native discovers the engine
     # next to its own executable; the packaged sidecar is also exported
     # through PDS_SIDECAR_DIR below.
     cp -rT "$appdir/." "$out/lib/proton-drive-sync/"
     chmod +x "$out/lib/proton-drive-sync/ProtonDriveSync"
     install -Dm755 "${engineRust}/bin/pds-engine" "$out/lib/proton-drive-sync/pds-engine"
-    install -Dm755 "${engine}/bin/pds-engine-go" "$out/lib/proton-drive-sync/pds-engine-go"
     # Replace any sidecar from the artifact with the Nix-built one (this is the
     # source of truth for the pinned npm dependency tree).
     rm -rf "$out/lib/proton-drive-sync/sidecar"
@@ -208,9 +191,9 @@ stdenv.mkDerivation {
   # fusermount3 for placeholder mounts. PDS_AUTOSTART_EXE makes login entries
   # point at this wrapper, never at the unwrapped store binary.
   #
-  # `--set-default` (not `--set`) lets a user or rollback drill override
-  # PDS_ENGINE_BIN without editing the wrapper; Rust is the packaged default,
-  # while pds-engine-go is installed beside it for the one-release rollback.
+  # `--set-default` (not `--set`) lets a user point PDS_ENGINE_BIN at a
+  # different custom Rust build without editing the wrapper; the packaged
+  # pds-engine remains the default.
   postInstall = ''
     gappsWrapperArgs+=(
       --set GSK_RENDERER cairo
@@ -233,29 +216,24 @@ stdenv.mkDerivation {
   # in the nix sandbox.
   doCheck = false;
 
-  # Release smoke: both engines are staged and must each be independently
-  # executable. Never pass both paths to one `test -x` — a missing Go
-  # rollback binary would hide behind the present Rust one.
+  # Release smoke: the staged engine must be independently executable.
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
-    for binary in pds-engine pds-engine-go; do
-      test -x "$out/lib/proton-drive-sync/$binary"
-      "$out/lib/proton-drive-sync/$binary" --help >/dev/null
-    done
+    test -x "$out/lib/proton-drive-sync/pds-engine"
+    "$out/lib/proton-drive-sync/pds-engine" --help >/dev/null
     runHook postInstallCheck
   '';
 
   meta = {
-    description = "Sync a local folder with Proton Drive (unofficial Linux desktop app — NSH shell + Rust/Go sync engines + Node sidecar)";
+    description = "Sync a local folder with Proton Drive (unofficial Linux desktop app — NSH shell + Rust engine + Node sidecar)";
     longDescription = ''
       proton-drive-sync is a Linux desktop app (NSH/TSX shell with a thin Rust
       native adapter) and headless sync engine that keep a local folder in sync
-      with Proton Drive. The Rust engine is the packaged default; the Go engine
-      is staged beside it for the one-release rollback selected with
-      PDS_ENGINE_BIN. All Drive API traffic goes through a Node.js sidecar
-      running the official Proton SDK. This is a third-party application not
-      officially supported by Proton.
+      with Proton Drive. All Drive API traffic goes through a Node.js sidecar
+      running the official Proton SDK. PDS_ENGINE_BIN may point at a custom
+      Rust engine build. This is a third-party application not officially
+      supported by Proton.
     '';
     homepage = "https://github.com/Christopher2K/proton-drive-sync-linux";
     license = lib.licenses.mit;

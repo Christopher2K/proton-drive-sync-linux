@@ -1,15 +1,17 @@
 # NSH migration plan
 
-**Status:** implemented and packaged 2026-12-05; release acceptance pending  
-**Scope:** replace `mygo-shell/` with an NSH TSX desktop shell and a thin Rust
-native adapter. Keep the Go sync engine and Node Proton SDK sidecar. Linux only.
+**Status:** migration complete; historical migration record. NSH is the production shell and the former MyGo shell, Go engine, and rollback path were removed in R8 (2026-12-06).
+**Scope:** replaced `mygo-shell/` with an NSH TSX desktop shell and a thin Rust
+native adapter. At migration time the Go sync engine and Node Proton SDK sidecar
+were retained; R8 later replaced/removed the Go engine and deleted the MyGo
+shell. Linux only.
 
-**Implementation status:** Phases 0A–3 are complete. Phase 4 is implemented and
-packaged on Ubuntu 24.04 with the Nix release-artifact model and `PDS_ARTIFACT`
-local override. Phase 5 documentation is updated, but `mygo-shell/` is retained
-for one release as the rollback path. Remaining acceptance: pin the published
-amd64 artifact hash in `nix/release.nix`, then run a clean-machine packaged
-smoke test.
+**Implementation status:** Phases 0A–5 are complete. Phase 4 is packaged on
+Ubuntu 24.04 with the Nix release-artifact model and `PDS_ARTIFACT` local
+override; Phase 5 removal is complete under R8. Remaining product acceptance:
+pin the published amd64 artifact hash in `nix/release.nix`, then run a
+clean-machine packaged smoke test. References to Go below describe the
+migration's starting point and are historical, not current instructions.
 
 ## 1. Decision
 
@@ -25,26 +27,33 @@ Rust `pds-native`
   XDG compatibility, FUSE-aware folder opening
                          │ JSON lines over Unix socket
                          ▼
-Existing `pds-engine-go`
+Rust `pds-engine` (`engine-rs/`)
   auth, sync, conflicts, SQLite, FUSE, retries, settings owned by the engine
                          │ JSON-RPC over stdio
                          ▼
-Existing Node Proton SDK sidecar
+Node Proton SDK sidecar
 ```
 
-Polyglot is the reference for NSH feature/component/style boundaries and
-reactivity conventions. It is **not** a reason to move this application's core
-into Rust: Polyglot needs a Rust application core, while this repository already
-has a tested Go core.
+At migration time the lower two boxes were the Go `pds-engine-go`; R8 replaced
+that dependency with the Rust engine and removed the Go code. Polyglot is the
+reference for NSH feature/component/style boundaries and reactivity conventions.
+It is **not** a reason to move this application's core into Rust: Polyglot needs
+a Rust application core, while this repository already had a tested Go core
+during the port.
 
-The migration is additive until the NSH shell passes parity and packaged
-acceptance. MyGo remains the production rollback path for one release.
+The migration was additive until the NSH shell passed parity and packaged
+acceptance; MyGo remained the production rollback path for one release and was
+then removed in R8.
 
 ## 2. Non-goals
 
+Original shell-migration non-goals. A separate migration later replaced the Go
+engine with Rust, and R8 removed Go entirely; these constraints still describe
+what the shell migration itself did not change:
+
 - No Rust sync engine, SQLite, file watcher, FUSE, conflict, or queue logic.
 - No Proton HTTP traffic outside the Node sidecar.
-- No shell-owned Node sidecar lifecycle; the Go engine keeps that ownership.
+- No shell-owned Node sidecar lifecycle; the engine keeps that ownership.
 - No macOS or Windows support.
 - No systemd service or change to the app-as-background-service model.
 - No visual redesign, light theme, or broad product-feature expansion.
@@ -87,14 +96,16 @@ TSX must not calculate sync business state that the engine already owns.
 Rust may decode and normalize protocol values, especially `uint64`, but must not
 turn that decoding into domain decisions. No Rust UI components are planned.
 
-### 3.3 Go and Node remain unchanged in ownership
+### 3.3 Engine and Node ownership
 
-- `engine-go/` remains the only sync engine and the owner of the Node sidecar.
+- During the migration, `engine-go/` was the only sync engine and the owner of
+  the Node sidecar; R8 replaced that with Rust `engine-rs/` and deleted the Go
+  engine.
 - Existing SQLite state, FUSE layout, auth/session loop, and sync semantics stay.
 - Protocol changes must be additive for the NSH client, apart from correcting
   concrete wire regressions such as `Status.mode`.
 - Existing engine, sidecar, protocol, soak, and kernel-FUSE tests are the safety
-  net throughout the migration.
+  net throughout the migration; after R8 the Rust engine owns those contracts.
 
 ## 4. Target layout
 
@@ -141,14 +152,15 @@ ext/pds-native/
     startup.rs                  # argv and compatible settings
     linux.rs                    # autostart and folder opening
 
-engine-go/                      # existing engine
+engine-rs/                      # Rust sync engine (current; replaced Go)
 sidecar/                        # existing Node/Proton SDK sidecar
-mygo-shell/                     # frozen one-release rollback, then removed
+# mygo-shell/                   # removed in R8 (was one-release rollback)
 ```
 
 The implementation adds `nsh.json`/`nsh.lock`, `nix/nsh.nix`, and
-`nix/release.nix`; packaging stages the NSH runner, `nsh/` bundle, Go engine,
-and vendored sidecar together under `/usr/lib/proton-drive-sync`.
+`nix/release.nix`; packaging stages the NSH runner, `nsh/` bundle, Rust
+`pds-engine`, and vendored sidecar together under `/usr/lib/proton-drive-sync`.
+At migration time that slot held the Go engine; R8 removed it.
 
 Only `app/native.ts` may contain `from "pds-native"`. Add a CI check enforcing
 that boundary.
@@ -176,7 +188,7 @@ survive navigation, notably the Activity filter and Settings dialog state.
 ### 5.2 Event flow
 
 ```text
-Go update
+Engine update (Go during migration; Rust after R8)
   → Rust connection
   → NSH `Engine.on("event", listener)` callback posted to TSX
   → checked decoder
@@ -187,7 +199,7 @@ Go update
 User intent
   → shared TSX action
   → generation-checked native command
-  → Go engine
+  → engine
 ```
 
 Use NSH's documented `on(event, listener) -> Stop` subscription and
@@ -231,11 +243,15 @@ palette or visual redesign during cutover. Preserve the current 1080×720 window
 Prefer `List` for the 500-entry activity surface rather than mounting every row
 in one `Scroll`.
 
-## 6. Required Go protocol work
+## 6. Original engine protocol work (historical; delivered by the former Go engine)
 
-The current protocol is push-only and has no general snapshot. One-shot updates
-can be lost before the UI connects, and socket EOF currently leaves MyGo with a
-frozen UI. NSH needs a reliable additive boundary before feature parity work.
+This section records the protocol work the migration needed before the NSH
+shell could reach parity. It was implemented in the then-current Go engine and
+is now maintained by Rust `engine-rs/`; the Go code itself was removed in R8.
+
+The protocol at migration time was push-only and had no general snapshot. One-shot updates
+can be lost before the UI connects, and socket EOF previously left the old MyGo UI with a
+frozen UI. NSH needed a reliable additive boundary before feature parity work.
 
 ### 6.1 Correct existing wire regressions
 
@@ -379,7 +395,7 @@ NSH shutdown.
 | Autostart with hidden launch | Rust XDG helper | Entry uses launcher and `--minimized` |
 | Existing settings.json | Rust or small platform helper | Upgrade preserves root and env override |
 | FUSE-aware open folder | Rust | Placeholder root opens a file manager |
-| Node sidecar discovery | Go engine | Sibling package and overrides work unchanged |
+| Node sidecar discovery | Rust engine | Sibling package and overrides work unchanged |
 
 NSH's built-in login-item writer is not sufficient if it cannot preserve the
 required `--minimized` argument. Do not infer “opened at login” from whether
@@ -391,7 +407,7 @@ and other SPEC enhancements are product decisions separate from basic parity.
 
 ## 9. Implementation phases and delegation lanes
 
-### Phase 0A — Go boundary corrections (✅ implemented)
+### Phase 0A — Engine boundary corrections (✅ implemented; historical Go work)
 
 Deliver:
 
@@ -401,7 +417,8 @@ Deliver:
 - Legacy MyGo compatibility tests.
 - Numeric and large-payload contract fixtures.
 
-Gate: existing Go protocol/session/backend tests and new contract tests pass.
+Gate: the then-current engine protocol/session/backend tests and new contract
+tests passed; Rust `engine-rs/` now owns the same contract.
 
 ### Phase 0B — NSH/Rust lifecycle spike (✅ implemented)
 
@@ -462,7 +479,8 @@ in-place mode/session restarts. Only initial startup/login chooses Overview.
 ### Phase 4 — Packaging and opt-in cutover (✅ implemented and packaged; acceptance pending)
 
 - Stage a self-contained app directory containing the NSH runner, `nsh/`,
-  `pds-engine-go`, vendored `sidecar/`, licenses, and metadata.
+  Rust `pds-engine`, vendored `sidecar/`, licenses, and metadata. (At migration
+  time this staged the Go engine; R8 removed it.)
 - Keep engine and sidecar discovery sibling-based with environment overrides.
 - Autostart points to the wrapper/launcher, never an unwrapped Nix binary.
 - Move distro release builds to a platform satisfying NSH's GTK4/WebKitGTK
@@ -471,36 +489,39 @@ in-place mode/session restarts. Only initial startup/login chooses Overview.
 - Update Nix, tarball, nfpm deb/rpm, install script, desktop metadata, release
   workflow, and version checks without unnecessarily replacing the Nix model.
   Implemented as the Nix release-artifact model: the package installs the
-  pinned NSH tarball and adds the Go engine/sidecar; `PDS_ARTIFACT` overrides
-  the pinned URL for local builds.
+  pinned NSH tarball and adds the engine/sidecar; `PDS_ARTIFACT` overrides
+  the pinned URL for local builds. (The engine is Rust `pds-engine` after R8.)
 - Verify clean-machine startup without a repository checkout. (Pending.)
 - Make NSH the default only after full acceptance; keep MyGo for one release.
-  (NSH is the default; MyGo remains the rollback; clean-machine acceptance is
-  pending.)
+  (NSH became the default; MyGo was removed in R8; clean-machine acceptance is
+  still pending.)
 
-### Phase 5 — Cleanup (docs updated; MyGo removal deferred)
+### Phase 5 — Cleanup (✅ complete in R8)
 
 - Remove `mygo-shell/` and obsolete MyGo-only dependencies/toolchain notes.
 - Update `AGENT.md`, `SPEC.md`, README, screenshots, and release documentation.
 - Record any SPEC-versus-implementation decisions explicitly.
 
-Current state: docs are updated and NSH is the production shell; `mygo-shell/`
-remains deliberately as the one-release rollback. Remove it only after the
-following release passes clean-machine acceptance.
+Current state: docs are updated, NSH is the production shell, and R8 removed
+`mygo-shell/`, `engine-go/`, and all Go build/rollback paths. Historical
+research/screenshots are marked as such.
 
 ## 10. Verification strategy
 
 ### Existing safety net
 
-The existing Go engine, sidecar, protocol, soak, and FUSE tests remain green via
-`devenv test`. Current NSH suites: 168 app tests passing + 1 skipped, and 60
-`pds-native` tests passing + 1 ignored real-engine smoke (the migration gate
-started from 108 app tests; the suite grew with the boundary and UI work).
+The then-current engine, sidecar, protocol, soak, and FUSE tests stayed green via
+`devenv test`. At the migration gate: 168 app tests passing + 1 skipped, and 60
+`pds-native` tests passing + 1 ignored real-engine smoke. The current tree runs
+180 app tests passing + 1 skipped and 72 native tests passing + 1 ignored;
+R8 removed the Go leg, so those suites and the Rust engine are now the safety
+net.
 
 ### New tests
 
-- Go: Snapshot reconstruction for early events, reconnect, multi-client,
-  sequence gaps, Inbox, mode enum, legacy goldens, large payloads.
+- Engine protocol (originally Go, now Rust): Snapshot reconstruction for early
+  events, reconnect, multi-client, sequence gaps, Inbox, mode enum, legacy
+  goldens, large payloads.
 - Rust: early exit/stderr, connect timeout, crash retries, stability window,
   stale generations/connections, EOF reconnect, stale/live socket, framing,
   invalid JSON, payload limits, intentional stops, shutdown timeout.
@@ -537,7 +558,8 @@ pending.
   remain.
 - [x] Packaged Login/Overview smoke and runtime screenshots are attached to the
   documentation; full scratch-account acceptance is still tracked separately.
-- [x] Rollback to MyGo remains available until the following release.
+- [x] Rollback to MyGo was available through the transition release; R8 removed
+  it after the rollback window closed.
 
 ## 12. Deferred product/engine follow-ups
 

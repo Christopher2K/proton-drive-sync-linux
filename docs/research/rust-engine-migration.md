@@ -1,9 +1,9 @@
 # Rust engine migration and Go removal plan
 
-**Status:** Rust engine cutover and R7 release acceptance independently accepted: aggregate `devenv test` green (83 required testkit tests), clean Ubuntu 24.04 package and installed-app acceptance, authenticated scratch-account upload/trash/sign-out, and packaged bidirectional rollback. The R7 default flip is applied in the working tree (Rust packaged default, Go one-release rollback). R8 removal and both rollback windows are pending; no production-ready claim until the actual tagged release passes acceptance.  
+**Status:** complete historical record. The Rust engine cutover and R7 release acceptance were independently accepted (aggregate `devenv test` green, clean Ubuntu 24.04 package and installed-app acceptance, authenticated scratch-account upload/trash/sign-out, and packaged bidirectional rollback). R8 (2026-12-06) then removed `engine-go/`, `mygo-shell/`, and every Go toolchain/build/test/package/rollback path. Rust `pds-engine` is the only engine. Tagged-release acceptance is still outstanding; no production-ready claim until the actual tagged release passes acceptance.
 **Baseline:** `6ae78ce` — NSH shell migration  
 **Target:** Linux x86_64 only. No arm64 work.  
-**Goal:** replace the Go sync engine with Rust behind the unchanged process/socket boundary, keep Go as the packaged rollback engine during release acceptance, then remove all Go code and build/toolchain references, including the MyGo rollback shell, only after the rollback windows close.
+**Goal:** replace the former Go sync engine with Rust behind the unchanged process/socket boundary, keep Go as the packaged rollback engine during release acceptance, then remove all Go code and build/toolchain references, including the MyGo rollback shell, after the rollback windows close. That removal is complete.
 
 ## 1. Decision
 
@@ -23,33 +23,28 @@ Do not put the engine, SQLite, FUSE, or Node-sidecar ownership in `pds-native`
 or the NSH process. The engine remains a child process so synchronization,
 filesystem work, and shutdown cannot block the UI or break background operation.
 
-The current Go implementation and its tests were the behavioral specification
+The former Go implementation and its tests were the behavioral specification
 for the port. Historical Rust at `4ad2ccf^` is a reference for structure, FUSE
 plumbing, and JSON-RPC only. It predates current correctness fixes and must not
 be restored as a unit.
 
-## 1a. Current state (2026-12-06)
+## 1a. Final state (R8 complete, 2026-12-06)
 
 - `engine-rs/` is a standalone crate; its `pds-engine` binary implements the
-  same child-process/control-socket contract, SQLite schema and layout,
-  sidecar contract, mirror engine, placeholder engine, and FUSE surface as Go.
+  established child-process/control-socket contract, SQLite schema and layout,
+  sidecar contract, mirror engine, placeholder engine, and FUSE surface.
 - The code cutover received an independent ACCEPT. The aggregate `devenv test`
-  is green, including the 83-test testkit battery: differential scenarios,
-  strict wire/Activity/startup parity, real-kernel FUSE, and bidirectional
-  placeholder rollback.
-- R6 staging exists: both binaries are built/staged and checked; Nix and the
-  launcher use `--set-default`/an overridable `PDS_ENGINE_BIN`.
+  is green, including the R7 testkit battery: differential scenarios, strict
+  wire/Activity/startup parity, real-kernel FUSE, and bidirectional placeholder
+  rollback. Cross-engine differential cases are historical after R8.
 - R7 release acceptance received an independent ACCEPT: clean Ubuntu 24.04
   package and installed-app acceptance, authenticated scratch-account
   upload/trash/sign-out, packaged bidirectional rollback, and portable static
   Rust and Go engines.
-- **The R7 default flip is applied in the working tree:** the packaged launcher,
-  Nix wrapper, install/staging scripts, CI/release assertions, and metadata
-  default to Rust `pds-engine`; the Go `pds-engine-go` binary stays staged for
-  one release as the explicit rollback. The flip is not yet part of a tagged
-  release.
-- R8 and the MyGo/Go rollback windows remain pending. No production-readiness
-  or release claim is implied until the actual tagged release passes acceptance.
+- R8 removed the Go engine, `mygo-shell/`, and all Go toolchain/build/test/
+  package/rollback references. Rust `pds-engine` is the only engine;
+  `PDS_ENGINE_BIN` is only a binary-path override. No production-readiness or
+  release claim is implied until the actual tagged release passes acceptance.
 
 ## 2. Non-negotiable invariants
 
@@ -82,8 +77,8 @@ be restored as a unit.
 
 ### Deliberate cleanup decisions
 
-- The new executable is named `pds-engine`; Go remains `pds-engine-go` during
-  coexistence.
+- The new executable is named `pds-engine`; the former Go engine was
+  `pds-engine-go` during coexistence (historical; removed in R8).
 - Existing socket paths/environment names stay unchanged during migration.
 - `PDS_ENGINE_BIN` selects the implementation. No UI toggle.
 - Nix uses `--set-default PDS_ENGINE_BIN`, not `--set`, so rollback works.
@@ -229,8 +224,9 @@ Snapshot rules are golden-tested:
 ### State and layout
 
 Use `rusqlite` with bundled SQLite and the current schema/PRAGMAs. Freeze schema
-changes while Go rollback exists. Test both engines opening copies of each
-other's state and resuming without re-downloading.
+changes while a Go rollback exists (historical; the rollback was removed in
+R8). Test both engines opening copies of each other's state and resuming without
+re-downloading (historical R7 evidence).
 
 Preserve:
 
@@ -274,8 +270,9 @@ Mount ordering remains:
 Build this before the sync port. While Go exists, it is the strongest protection
 against subtle ordering regressions.
 
-For each scripted scenario, run both engines against equivalent fresh fixture
-roots and the same deterministic fake-sidecar script. Compare normalized:
+For each scripted scenario during the migration, both engines ran against
+equivalent fresh fixture roots and the same deterministic fake-sidecar script
+(historical; the Go engine was removed in R8). Compare normalized:
 
 - Socket updates and Snapshot state.
 - Sidecar method/parameter ordering.
@@ -315,8 +312,8 @@ Deliver:
   coexistence.
 - Explicit binary-selection and rollback layout.
 
-**Gate:** the current Go engine passes the harness reproducibly; all existing
-Go/NSH/native tests pass; fixture changes require deliberate review.
+**Gate:** the then-current Go engine passed the harness reproducibly; all existing
+Go/NSH/native tests passed; fixture changes required deliberate review.
 
 ### R1 — Rust process, wire, and control skeleton
 
@@ -383,12 +380,11 @@ hardlinks/special files, stale/live mount, SIGTERM unmount all pass.
 
 ### R6 — Packaged coexistence and opt-in
 
-**Status: implemented and accepted.** Both binaries are staged, the
-launcher/Nix selection uses `PDS_ENGINE_BIN`, and Nix uses `--set-default`.
-The packaged default is now Rust under the applied R7 flip; Go remains the
-explicit one-release rollback.
+**Status: complete historical stage.** Both binaries were staged, the
+launcher/Nix selection used `PDS_ENGINE_BIN`, and Nix used `--set-default`.
+Rust was the packaged default; R8 later removed Go and the selection path.
 
-Deliver:
+Deliver (historical):
 
 - Stage both `pds-engine` and `pds-engine-go` with independent executable/help
   checks.
@@ -396,14 +392,14 @@ Deliver:
   `x86_64-unknown-linux-musl` binary through
   `scripts/build-engine-rs-musl.sh`. A GNU build from the Nix devenv carries a
   `/nix/store/.../ld-linux-x86-64.so.2` interpreter and fails after
-  `dpkg -i` on a clean Ubuntu host; the portable build fixes that R6 blocker
+  `dpkg -i` on a clean Ubuntu host; the portable build fixed that R6 blocker
   without changing engine defaults or the Nix `pds-engine` package.
   `packaging/linux/check-staging.sh` rejects Nix-store/nonportable
-  interpreters and dependencies and requires both engines to be static
-  (`PDS_ALLOW_NIX_STORE=1` opts out for intentional Nix-store trees).
-- Launcher/Nix `PDS_ENGINE_BIN` selection; Nix uses `--set-default`.
-- Development docs/scripts set `PDS_ENGINE_BIN` explicitly; optionally add
-  additive `pds-engine` discovery to `pds-native` with tests.
+  interpreters and dependencies (`PDS_ALLOW_NIX_STORE=1` opts out for
+  intentional Nix-store trees).
+- Launcher/Nix `PDS_ENGINE_BIN` selection; Nix used `--set-default`.
+- Development docs/scripts set `PDS_ENGINE_BIN` explicitly; additive
+  `pds-engine` discovery in `pds-native` with tests.
 - Version synchronization for `engine-rs/Cargo.toml` and lockfile.
 
 **Gate:** the unchanged NSH suite and both-engine testkit pass in the pinned
@@ -413,50 +409,44 @@ repository or Go development dependency at runtime.
 
 ### R7 — Rust default and rollback release
 
-**Status: accepted; default flip applied in the working tree.** Independent
-review accepted the 83-test battery, clean Ubuntu 24.04 package and
-installed-app acceptance, authenticated scratch-account upload/trash/sign-out,
-packaged bidirectional rollback, and portable static Rust and Go engines. This
-tree defaults the packaged launcher, Nix wrapper, and release staging to Rust,
-with Go kept for one release as the explicit rollback. The flip becomes
-release-visible only with the next tagged release.
+**Status: accepted historical stage.** Independent review accepted the testkit
+battery, clean Ubuntu 24.04 package and installed-app acceptance, authenticated
+scratch-account upload/trash/sign-out, packaged bidirectional rollback, and
+portable static Rust and Go engines. This stage defaulted the packaged launcher,
+Nix wrapper, and release staging to Rust, with Go kept for one release as the
+explicit rollback. R8 removed that rollback after the window closed.
 
-Deliver:
+Deliver (historical):
 
 - Default packaged engine is Rust, with Go staged for one release. ✅
 - Rollback drill in both directions on copies of the same root. ✅
 - Full visual and scratch-account acceptance. ✅
 
-**Gate:** no re-download or DB drift on rollback; Nix/tar/deb/rpm smoke passes;
-clean-machine acceptance and visual proof are attached. The combined release
-still needs the pending NSH tagged-release acceptance before any
+**Gate:** no re-download or DB drift on rollback; Nix/tar/deb/rpm smoke passed;
+clean-machine acceptance and visual proof were attached. The combined release
+still needed the pending NSH tagged-release acceptance before any
 production-ready claim. ✅ for R7 evidence.
 
 ### R8 — Remove MyGo and all Go
 
-**Status: pending.** Both rollback windows are still open; no removal has
-started.
+**Status: complete 2026-12-06.** Both rollback windows closed; removal was
+sequential.
 
-Remove MyGo once its NSH rollback window and acceptance are complete:
-
-- Delete `mygo-shell/` and its version sites.
-- Keep legacy MyGo autostart migration for the promised upgrade window.
-- Mark old screenshots/research historical; remove obsolete MyGo workflows.
-
-Then remove the Go engine after the Rust rollback window:
-
-- Delete `engine-go/`, `go.mod`, and `go.sum`.
-- Remove `go_1_27`, Go test scripts, `setup-go`, Go build/cache steps, and
-  `buildGoModule` from devenv, Nix, CI, and release workflows.
-- Replace Nix engine packaging with `rustPlatform.buildRustPackage` and the
-  `engine-rs` lockfile.
-- Change the flake app export from `pds-engine-go` to `pds-engine`.
-- Make staging/install/check scripts verify only `pds-engine`.
-- Update AGENT.md, SPEC.md, README, protocol documentation, and migration status.
+- Deleted `mygo-shell/` and its version sites. ✅
+- Kept legacy MyGo autostart migration as an upgrade shim. ✅
+- Marked old screenshots/research historical; removed obsolete MyGo workflows. ✅
+- Deleted `engine-go/`, `go.mod`, and `go.sum`. ✅
+- Removed the Go toolchain, Go test scripts, `setup-go`, Go build/cache steps,
+  and `buildGoModule` from devenv, Nix, CI, and release workflows. ✅
+- Nix engine packaging uses Rust; staging/install/check scripts verify only
+  `pds-engine`. ✅
+- Updated `AGENT.md`, `SPEC.md`, README, protocol documentation, migration
+  status, docs, and skills. ✅
 
 **Gate:** no Go toolchain/build references remain outside clearly historical
 notes; `devenv test`, `nsh check`, `nsh test`, native/engine Cargo tests, Nix
-checks, and full release staging pass; clean-machine smoke passes.
+checks, and release staging are the current gate. Tagged-release acceptance
+still requires a clean-machine smoke.
 
 ## 8. Dependencies
 
@@ -494,35 +484,30 @@ No Proton HTTP library, custom cryptography, or replacement for the Node SDK.
 
 ## 10. Final definition of done
 
-- Rust is the only engine implementation and MyGo/Go rollback windows are over.
-- `engine-go/` and `mygo-shell/` are removed.
-- No Go compiler, module, build, cache, test, or release reference remains except
-  clearly marked historical documentation.
-- The NSH UI and `pds-native` contracts remain stable.
-- All protocol, differential, sidecar, mirror, placeholder, VFS, and kernel tests
-  pass on supported Linux x86_64 hosts.
-- Existing roots upgrade without re-download or loss of queued/guard/conflict
-  state.
-- No duplicate engine, orphan Node process, or stale FUSE mount remains after
-  the tested lifecycle/crash matrix.
-- Nix, tarball, deb, and rpm release paths pass clean-machine acceptance.
+- [x] Rust is the only engine implementation and the MyGo/Go rollback windows are over.
+- [x] `engine-go/` and `mygo-shell/` are removed.
+- [x] No Go compiler, module, build, cache, test, or release reference remains except clearly marked historical documentation.
+- [x] The NSH UI and `pds-native` contracts remain stable.
+- [x] Protocol, state, and upgrade compatibility are preserved for existing roots.
+- [ ] All protocol, differential, sidecar, mirror, placeholder, VFS, and kernel tests pass on supported Linux x86_64 hosts (current focused suites are green; tagged clean-machine acceptance remains).
+- [ ] Existing roots upgrade without re-download or loss of queued/guard/conflict state (covered by R7 rollback evidence; final tagged acceptance remains).
+- [ ] No duplicate engine, orphan Node process, or stale FUSE mount remains after the tested lifecycle/crash matrix (current lifecycle tests cover this; final tagged acceptance remains).
+- [ ] Nix, tarball, deb, and rpm release paths pass clean-machine acceptance.
 
-## 11. Known non-blocking engine differences (R6/R7 coexistence)
+## 11. Historical R6/R7 coexistence differences (Go engine removed)
 
-Recorded rather than hidden. None block code acceptance, and the rollback
-drills do not rely on the differing probes:
+Recorded rather than hidden; no longer observable after R8:
 
 - **Overlong remote paths:** Rust reports one `Skipped` activity and never
-  transfers the path. Go's stat-based `remoteFilesNeedingDownload` silently
-  drops `ENAMETOOLONG` (it is not `IsNotExist`), so Go leaves the node `synced`
-  without that activity entry.
+  transfers the path. The former Go engine's stat-based
+  `remoteFilesNeedingDownload` silently dropped `ENAMETOOLONG` (it is not
+  `IsNotExist`), leaving the node `synced` without that activity entry.
 - **Plain-read mode persistence:** reading a hydrated placeholder after resume
-  makes Go persist `nodes.mode` from the backing file; Rust leaves the column
-  `NULL`. The rollback drills deliberately do not read after resume.
-- **In-root backing directory:** in plain mirror mode Go materializes the
-  in-root `.pds-vfs-backing` directory; Rust does not. Strict reserved-name
-  fixtures pre-create both internal directories so this incidental difference
-  is not mistaken for protocol drift.
+  made the former Go engine persist `nodes.mode` from the backing file; Rust
+  leaves the column `NULL`.
+- **In-root backing directory:** in plain mirror mode the former Go engine
+  materialized the in-root `.pds-vfs-backing` directory; Rust does not. Strict
+  reserved-name fixtures pre-create both internal directories.
 - **Projection scheduling:** Activity and Inbox/Status come from independent
   pumps, so their relative order can vary under load. Strict startup tests
   compare those streams separately while asserting every payload, per-stream
@@ -532,25 +517,23 @@ drills do not rely on the differing probes:
 ## 12. Release-acceptance checklist (current)
 
 - [x] Rust engine feature-complete and independently code-accepted.
-- [x] Aggregate `devenv test` green, including the 83 required testkit tests.
-- [x] Both engines staged and independently executable/help-checked.
+- [x] R7 aggregate `devenv test` green, including the required testkit battery.
+- [x] Historical R6/R7: both engines were staged and independently
+  executable/help-checked during coexistence.
 - [x] Portable static-musl Rust engine for release/staging, with staging
   rejection of Nix-store interpreters/dependencies.
-- [x] `PDS_ENGINE_BIN` selection; Nix uses `--set-default`; the packaged
-  launcher and Nix wrapper now default to Rust.
-- [x] R7 packaged default flip to Rust applied in the working tree (launcher,
-  Nix, staging/install/check/smoke, CI/release assertions, metadata).
-- [x] Packaged clean-machine smoke on Ubuntu 24.04 x86_64 without a checkout:
-  the Ubuntu-built NSH runner and static engines passed staging/AppStream
-  validation, tar/deb/rpm inspection, installed-engine smoke, and rendered
-  installed-app launch in an isolated Xvfb desktop for Rust and Go rollback.
-  After the R7 flip, the reinstalled deb also started `pds-engine` with no
-  override and exited cleanly without a mount, process, or socket left behind.
-- [x] Installed-app visual smoke: both engines show the signed-out Proton login
-  view and shut down cleanly (`/tmp/opencode/pds-ubuntu2404/pds-{rust,go}.png`).
-- [x] Interactive scratch-account authenticated and visual acceptance:
-  upload/trash/sign-out passed against the scratch account.
-- [x] Bidirectional packaged rollback drill on copies of the same root: the
-  staged static Rust and Go engines passed all 8 mirror/placeholder resume and
-  copied-root rollback tests with zero re-download and equal logical state.
-- [ ] R8 MyGo/Go removal after both rollback windows.
+- [x] Historical R6/R7: `PDS_ENGINE_BIN` selection and Nix `--set-default`
+  supported the rollback; R8 removed the second engine.
+- [x] R7 packaged default flip to Rust was applied and accepted.
+- [x] R7 packaged clean-machine smoke on Ubuntu 24.04 x86_64 without a
+  checkout: the Ubuntu-built NSH runner and static engines passed
+  staging/AppStream validation, tar/deb/rpm inspection, installed-engine smoke,
+  and rendered installed-app launch in an isolated Xvfb desktop.
+- [x] R7 installed-app visual smoke and interactive scratch-account
+  upload/trash/sign-out acceptance passed.
+- [x] R7 bidirectional packaged rollback drill on copies of the same root passed
+  with zero re-download and equal logical state.
+- [x] R8 removed `mygo-shell/`, `engine-go/`, and all Go
+  toolchain/build/test/package/rollback references.
+- [ ] Tagged release: pin the published amd64 NSH artifact hash, run the release
+  workflow, and smoke the published packages on a clean machine.

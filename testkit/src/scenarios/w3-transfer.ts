@@ -12,15 +12,13 @@ import {
 import type { EngineSocket, WireUpdate } from "../socket.ts";
 
 /**
- * Wave 3 transfer/trash differential scenarios.
+ * Wave 3 transfer/trash regression scenarios.
  *
- * These codify the current Go behavior the Rust `download`/`transfer`/`trash`
- * modules port. They run against the Go reference today; the same definitions
- * are the future Rust comparison through `runDifferentialScenario`.
+ * These pin the Rust `download`/`transfer`/`trash` behavior.
  *
  * The fake sidecar has no content engine, but it can complete/fail downloads
  * and record trash calls, which is exactly the observable surface these
- * scenarios compare: transfer notification correlation, retry after a failed
+ * scenarios assert: transfer notification correlation, retry after a failed
  * download, durable guard trip/approval/re-trip, and Trash-only deletes.
  */
 
@@ -248,9 +246,8 @@ export const guardTripResumeScenario: ScenarioDefinition = {
       await sleep(100);
     }
 
-    // Keep the recorded protocol window small and deterministic for the
-    // future Go↔Rust comparison; the assertions above already proved the
-    // intermediate guard transitions.
+    // Keep the recorded protocol window small and deterministic; the
+    // assertions above already proved the intermediate guard transitions.
     socket.resetCapture();
     socket.send({ cmd: "Shutdown" });
     await socket.waitForUpdate("Exited");
@@ -341,7 +338,7 @@ export const failedDownloadRetryScenario: ScenarioDefinition = {
       throw new Error("failed-download: transfer.error did not precede the retry");
     }
 
-    // Deterministic final protocol window for the future Go↔Rust comparison.
+    // Deterministic final protocol window for the retry assertions.
     socket.resetCapture();
     socket.send({ cmd: "Shutdown" });
     await socket.waitForUpdate("Exited");

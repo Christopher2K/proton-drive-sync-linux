@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn command_lines_match_the_go_wire_shape() {
+    fn command_lines_match_the_legacy_wire_shape() {
         assert_eq!(
             WireCommand::SetCacheCap(Some(10)).line(),
             "{\"cap\":10,\"cmd\":\"SetCacheCap\"}\n"

@@ -1,5 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { cleanupReferenceGoEngine, ensureReferenceGoEngine } from "../src/reference.ts";
+import {
+  cleanupReferenceRustEngine,
+  ensureReferenceRustEngine,
+} from "../src/reference.ts";
 import { runScenario } from "../src/scenario.ts";
 import {
   failedDownloadRetryScenario,
@@ -7,7 +10,7 @@ import {
 } from "../src/scenarios/w3-transfer.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
+  await cleanupReferenceRustEngine();
 });
 
 function table(observation: Awaited<ReturnType<typeof runScenario>>, name: string) {
@@ -15,10 +18,13 @@ function table(observation: Awaited<ReturnType<typeof runScenario>>, name: strin
 }
 
 test(
-  "Go reference: guard trips, one resume approves, new deletes re-trip, only Trash is used",
+  "Rust: guard trips, one resume approves, new deletes re-trip, only Trash is used",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(guardTripResumeScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(guardTripResumeScenario, {
+      label: "rust",
+      binary,
+    });
 
     expect(observation.socket.protocolErrors).toEqual([]);
     expect(observation.cleanup).toEqual({
@@ -64,10 +70,13 @@ test(
 );
 
 test(
-  "Go reference: failed download keeps the destination absent and retries to completion",
+  "Rust: failed download keeps the destination absent and retries to completion",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(failedDownloadRetryScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(failedDownloadRetryScenario, {
+      label: "rust",
+      binary,
+    });
 
     expect(observation.socket.protocolErrors).toEqual([]);
     expect(observation.cleanup).toEqual({

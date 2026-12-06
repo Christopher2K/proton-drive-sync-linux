@@ -1,15 +1,19 @@
 # pds-native
 
-Thin NSH 0.7.2 native bridge to the sync engine: the Rust `pds-engine`
-(`engine-rs/`, packaged default) or the Go `pds-engine-go` (`engine-go/`,
-one-release rollback). `PDS_ENGINE_BIN` selects the implementation. This crate
-owns only the engine host and the small
+Thin NSH 0.7.2 native bridge to the Rust sync engine `pds-engine`
+(`engine-rs/`). `PDS_ENGINE_BIN` is an optional override for a custom Rust
+engine. This crate owns only the engine host and the small
 Linux gaps the NSH runtime does not cover: discovery/spawn, Unix-socket JSON
 lines, Hello and reconnect, generation/sequence envelopes, typed legacy
 commands, a bounded stderr tail, retries, graceful stop/reap, first-launch
 flags, the existing XDG settings file, XDG autostart, and FUSE-aware folder
 opening. Sync, auth, SQLite, FUSE, and the Node sidecar stay in the engine
 process. Browser URLs stay with NSH's `openUrl`.
+
+R8 removed the former Go engine. Legacy names in this crate
+(`PDS_ENGINE_GO_SOCK`, the `pds-engine-go.sock` default, the MyGo settings shape,
+and the MyGo autostart migration) are intentional upgrade-compatibility shims,
+not supported Go or MyGo paths.
 
 ## TS contract
 
@@ -81,7 +85,8 @@ whose `status` section is absent/null exposes `status: null` until the engine
 produces its first Status. Legacy `Status` counters remain numbers on the
 legacy update path; their wire shape is otherwise unchanged. Fields the engine
 omits are absent (`undefined`), not zero: a reducer that replaces the whole
-status object should default missing counters to 0, matching MyGo.
+status object should default missing counters to 0, matching the legacy MyGo
+behavior.
 
 ## Startup: flags and settings
 
@@ -109,10 +114,10 @@ Startup.version();             // string, from CARGO_PKG_VERSION
 `PDS_SYNC_ROOT` wins and `Startup.saveSyncFolder` refuses to persist a change.
 
 `--minimized` is the current autostart argument. `--mygo-opened-at-login` is
-the argument written by MyGo's `App.SetOpenAtLogin`; both mean "hide the
-window". No other argument is interpreted.
+the legacy argument written by the former MyGo shell's `App.SetOpenAtLogin`;
+both mean "hide the window". No other argument is interpreted.
 
-The settings file keeps the MyGo shape:
+The settings file keeps the legacy MyGo shape for upgrade compatibility:
 
 ```json
 { "sync_folder": "/home/me/ProtonDrive" }
@@ -121,7 +126,7 @@ The settings file keeps the MyGo shape:
 Path: `$XDG_CONFIG_HOME/proton-drive-sync/settings.json`, falling back to
 `~/.config/...`. `PDS_SYNC_ROOT` wins over `sync_folder`; `sync_folder` wins
 over `~/ProtonDrive`. Reading an absent or malformed file yields defaults,
-matching `mygo-shell/folder.go`. Unknown JSON keys are preserved when the
+matching the legacy MyGo shell. Unknown JSON keys are preserved when the
 module saves.
 
 ```ts
@@ -132,7 +137,7 @@ const saved = Startup.saveSyncFolder("/home/me/ProtonDrive");
 // validates, creates a missing directory (0755), then atomically saves
 ```
 
-Validation matches the MyGo change-folder dialog: clean the path lexically,
+Validation matches the legacy MyGo change-folder dialog: clean the path lexically,
 reject an empty path or a file at the path, create a missing directory only on
 save, and refuse changes while `PDS_SYNC_ROOT` fixes the root. Errors:
 
@@ -179,7 +184,7 @@ back to `current_exe()`. This is the launcher override packaging needs.
 
 Migration handles:
 
-- MyGo's `Proton-Drive-Sync.desktop` with `--mygo-opened-at-login`;
+- the former MyGo `Proton-Drive-Sync.desktop` with `--mygo-opened-at-login`;
 - older `proton-drive-sync.desktop` entries without `--minimized`;
 - both entries existing at once.
 
@@ -195,7 +200,7 @@ failed.
 
 ### Opening the sync folder
 
-`openSyncFolder` mirrors `mygo-shell/actions.go`:
+`openSyncFolder` mirrors the legacy MyGo shell's action:
 
 - A FUSE mount point (device differs from its parent) skips `xdg-open`, whose
   `inode/mount-point` MIME type has no handler, and tries `nautilus`,
@@ -212,11 +217,10 @@ absent desktop handler never blocks the UI.
 
 ## Supervisor behavior
 
-- `PDS_ENGINE_BIN` wins; otherwise the binary is discovered next to the app,
-  in development build directories, or on `PATH`. In each location
-  `pds-engine` (Rust) is preferred over `pds-engine-go`; the packaged launcher
-  sets `PDS_ENGINE_BIN` to the Rust sibling, and Go remains available as the
-  explicit one-release rollback.
+- `PDS_ENGINE_BIN` wins; otherwise `pds-engine` is discovered next to the app,
+  in development build directories, or on `PATH`. The packaged launcher sets
+  `PDS_ENGINE_BIN` to the Rust sibling; the override exists only for a custom
+  Rust engine.
 - The child gets the full inherited environment plus explicit `--root` and
   `--socket` arguments.
 - Each spawn gets a new generation. The initial connect window is 3 seconds.
@@ -237,11 +241,12 @@ absent desktop handler never blocks the UI.
 
 ## Protocol boundary
 
-Both engine implementations answer `Hello` with an authoritative `Snapshot`
-and continue to emit the legacy push updates the reducers already consume. The
-bridge sends Hello on every connect/reconnect and forwards both shapes, so
+The engine answers `Hello` with an authoritative `Snapshot` and continues to
+emit the legacy push updates the reducers already consume. The bridge sends
+Hello on every connect/reconnect and forwards both shapes, so
 auth/status/inbox/lifecycle arrive either as Snapshot sections or as legacy
-updates without a native-side protocol change.
+updates without a native-side protocol change. The control socket keeps the
+legacy `pds-engine-go.sock` filename so upgrades resume on the same endpoint.
 
 ## Verification
 
@@ -257,6 +262,6 @@ cargo clippy --manifest-path ext/pds-native/Cargo.toml --all-targets -- -D warni
 The devenv provides Rust 1.99 and NSH 0.7.2. Tests compile a std-only fake
 engine from `tests/fixtures/fake_engine.rs` with `rustc` at test runtime.
 Startup and Linux tests inject temporary XDG paths directly; they never read or
-write the developer's real `~/.config`. The ignored real-engine smoke accepts
-either binary through `PDS_REAL_ENGINE_BIN` and runs against an isolated root
-with a scripted sidecar, never a production account or state.
+write the developer's real `~/.config`. The ignored real-engine smoke accepts a
+Rust `pds-engine` through `PDS_REAL_ENGINE_BIN` and runs against an isolated
+root with a scripted sidecar, never a production account or state.

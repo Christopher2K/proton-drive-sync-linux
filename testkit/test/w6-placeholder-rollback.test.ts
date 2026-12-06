@@ -1,9 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import {
@@ -15,15 +13,11 @@ import {
 } from "../src/rollback.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
-async function engines(): Promise<{ go: DrillEngine; rust: DrillEngine }> {
-  return {
-    go: { label: "go", binary: await ensureReferenceGoEngine() },
-    rust: { label: "rust", binary: await ensureReferenceRustEngine() },
-  };
+async function rust(): Promise<DrillEngine> {
+  return { label: "rust", binary: await ensureReferenceRustEngine() };
 }
 
 const FILES: DrillFile[] = [
@@ -86,79 +80,40 @@ function expectPlaceholderReused(phase: ResumePhaseReport): void {
 }
 
 test(
-  "placeholder cross-engine resume: Go seed hydrates through FUSE, Rust and Go reuse backing",
+  "placeholder restart/resume: a hydrated Rust root reuses backing without a download",
   async () => {
-    const { go, rust } = await engines();
+    const engine = await rust();
     const report = await runPlaceholderCrossEngineResume({
-      label: "w6-placeholder-resume-go-rust-go",
+      label: "w6-placeholder-resume-rust",
       files: FILES,
-      engines: [go, rust, go],
+      engines: [engine, engine],
     });
     expectCleanup(report);
     // Every file was hydrated through the real mount during the seed.
     expect(report.seedDownloads).toHaveLength(FILES.length);
     expect(report.seedMountsDuring).toHaveLength(1);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "go"]);
+    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust"]);
     for (const phase of report.phases) expectPlaceholderReused(phase);
   },
   300_000,
 );
 
 test(
-  "placeholder cross-engine resume: Rust seed hydrates through FUSE, Go reuses backing",
+  "placeholder rollback drill: Rust -> Rust copies reuse external state, backing, and mounts",
   async () => {
-    const { go, rust } = await engines();
-    const report = await runPlaceholderCrossEngineResume({
-      label: "w6-placeholder-resume-rust-go",
-      files: FILES,
-      engines: [rust, go],
-    });
-    expectCleanup(report);
-    expect(report.seedDownloads).toHaveLength(FILES.length);
-    expect(report.seedMountsDuring).toHaveLength(1);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["go"]);
-    for (const phase of report.phases) expectPlaceholderReused(phase);
-  },
-  300_000,
-);
-
-test(
-  "placeholder rollback drill: Go -> Rust -> Go copies reuse external state, backing, and mounts",
-  async () => {
-    const { go, rust } = await engines();
+    const engine = await rust();
     const report = await runPlaceholderRollbackDrill({
-      label: "w6-placeholder-rollback-go-rust-go",
+      label: "w6-placeholder-rollback-rust",
       files: FILES,
-      seed: go,
-      second: rust,
-      third: go,
+      seed: engine,
+      second: engine,
+      third: engine,
     });
     expectCleanup(report);
     expect(report.seedDownloads).toHaveLength(FILES.length);
     expect(report.seedMountsDuring).toHaveLength(1);
     expect(report.copiedExternalState).toEqual([true, true]);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "go"]);
-    for (const phase of report.phases) expectPlaceholderReused(phase);
-  },
-  300_000,
-);
-
-test(
-  "placeholder rollback drill: Rust -> Go -> Rust copies reuse external state, backing, and mounts",
-  async () => {
-    const { go, rust } = await engines();
-    const report = await runPlaceholderRollbackDrill({
-      label: "w6-placeholder-rollback-rust-go-rust",
-      files: FILES,
-      seed: rust,
-      second: go,
-      third: rust,
-    });
-    expectCleanup(report);
-    expect(report.seedDownloads).toHaveLength(FILES.length);
-    expect(report.seedMountsDuring).toHaveLength(1);
-    expect(report.copiedExternalState).toEqual([true, true]);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["go", "rust"]);
+    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "rust"]);
     for (const phase of report.phases) expectPlaceholderReused(phase);
   },
   300_000,

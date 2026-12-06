@@ -1,6 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cleanupReferenceGoEngine, ensureReferenceGoEngine } from "../src/reference.ts";
+import {
+  cleanupReferenceRustEngine,
+  ensureReferenceRustEngine,
+} from "../src/reference.ts";
 import { runScenario } from "../src/scenario.ts";
 import {
   firstRunLocalUploadScenario,
@@ -11,7 +14,7 @@ import {
 } from "../src/scenarios/w3-local.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
+  await cleanupReferenceRustEngine();
 });
 
 function table(observation: Awaited<ReturnType<typeof runScenario>>, name: string) {
@@ -33,10 +36,13 @@ function meta(
 }
 
 test(
-  "Go reference: first run enumerates the remote tree and uploads local-only files",
+  "Rust: first run enumerates the remote tree and uploads local-only files",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(firstRunLocalUploadScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(firstRunLocalUploadScenario, {
+      label: "rust",
+      binary,
+    });
 
     expect(observation.socket.protocolErrors).toEqual([]);
     expect(observation.cleanup).toEqual({
@@ -83,11 +89,11 @@ test(
 );
 
 test(
-  "Go reference: reserved dirs and transient temps never upload",
+  "Rust: reserved dirs and transient temps never upload",
   async () => {
-    const binary = await ensureReferenceGoEngine();
+    const binary = await ensureReferenceRustEngine();
     const observation = await runScenario(reservedAndTempFilterScenario, {
-      label: "go",
+      label: "rust",
       binary,
     });
 
@@ -105,10 +111,13 @@ test(
 );
 
 test(
-  "Go reference: watcher create then edit reuses the node (debounced pipeline)",
+  "Rust: watcher create then edit reuses the node (debounced pipeline)",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(watcherCreateEditScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(watcherCreateEditScenario, {
+      label: "rust",
+      binary,
+    });
 
     const requests = uploads(observation);
     expect(requests).toHaveLength(2);
@@ -139,10 +148,13 @@ test(
 );
 
 test(
-  "Go reference: crash recovery resets an uploading row, re-syncs it, and sweeps temps",
+  "Rust: crash recovery resets an uploading row, re-syncs it, and sweeps temps",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(recoveryUploadScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(recoveryUploadScenario, {
+      label: "rust",
+      binary,
+    });
 
     const requests = uploads(observation);
     expect(requests).toHaveLength(1);
@@ -166,10 +178,13 @@ test(
 );
 
 test(
-  "Go reference: non-retryable upload failure is recorded once and surfaced",
+  "Rust: non-retryable upload failure is recorded once and surfaced",
   async () => {
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(uploadErrorScenario, { label: "go", binary });
+    const binary = await ensureReferenceRustEngine();
+    const observation = await runScenario(uploadErrorScenario, {
+      label: "rust",
+      binary,
+    });
 
     expect(uploads(observation)).toHaveLength(1);
     const nodes = table(observation, "nodes")?.rows ?? [];

@@ -1,7 +1,7 @@
 {
   "format": "pds-fixture/v1",
   "kind": "protocol-commands",
-  "description": "Every command line the engine accepts. canonical_line is the exact byte shape pds-native WireCommand::line() emits without the trailing newline. accepted_lines are additional spellings the Go engine must decode.",
+  "description": "Every command line the engine accepts. canonical_line is the exact byte shape pds-native WireCommand::line() emits without the trailing newline. accepted_lines are additional spellings the engine must decode.",
   "cases": [
     {
       "name": "Hello",

@@ -10,4 +10,3 @@ export * from "./drill.ts";
 export * from "./rollback.ts";
 export * from "./fuse.ts";
 export * from "./sidecar/script.ts";
-export * from "./scenarios/go-reference.ts";

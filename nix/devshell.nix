@@ -10,7 +10,7 @@ let
   # Pinned NSH 0.7.2 runner used by `nsh check`, `nsh test` and `nsh build`.
   nsh = import ./nsh.nix { inherit pkgs lib; };
 
-  # NSH's GTK4/WebKitGTK host plus the sync engines' FUSE runtime.
+  # NSH's GTK4/WebKitGTK host plus the sync engine's FUSE runtime.
   runtimeLibs = with pkgs; [
     alsa-lib
     dbus
@@ -35,9 +35,6 @@ let
 in
 pkgs.mkShell {
   packages = [
-    # Same Go compiler as devenv and CI (engine-go declares go 1.26).
-    pkgs.go_1_27
-
     # NSH app toolchain: the pinned runner plus Rust for ext/pds-native.
     nsh
     pkgs.bun
@@ -69,7 +66,7 @@ pkgs.mkShell {
   };
 
   shellHook = ''
-    echo "proton-drive-sync nix develop (node $(node --version), go $(go version | cut -d' ' -f3), nsh $(nsh --version | cut -d' ' -f2))"
+    echo "proton-drive-sync nix develop (node $(node --version), nsh $(nsh --version | cut -d' ' -f2))"
     echo "Run 'nsh check', 'nsh test', or 'nsh run' from the repository root."
   '';
 }

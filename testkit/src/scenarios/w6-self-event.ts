@@ -175,7 +175,7 @@ async function waitForRequest(
 
 async function waitForWatcherReady(transcriptPath: string): Promise<void> {
   await waitForRequest(transcriptPath, "drive.events.start", 1);
-  // Go attaches its inotify watcher immediately after events.start; leave one
+  // The inotify watcher attaches immediately after events.start; leave one
   // beat so the write is a live watcher event, not a first-run scan leftover.
   await sleep(500);
 }

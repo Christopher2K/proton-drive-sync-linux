@@ -1,3 +1,7 @@
+> **Historical research (GPUI shell removed).** This guide served the former
+> GPUI/M2 shell, which was replaced first by MyGo and then by the NSH shell. It
+> is retained for design history and is not a current build or UI instruction.
+
 # GPUI integration guide (for the M2 shell)
 
 Research date: 2026-10-23. Every API referenced below was verified against the

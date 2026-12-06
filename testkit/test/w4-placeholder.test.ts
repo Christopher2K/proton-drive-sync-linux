@@ -1,7 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { requireMountedObservation, requireRealFuse } from "../src/fuse.ts";
-import { cleanupReferenceGoEngine, ensureReferenceGoEngine } from "../src/reference.ts";
+import {
+  cleanupReferenceRustEngine,
+  ensureReferenceRustEngine,
+} from "../src/reference.ts";
 import { runScenario } from "../src/scenario.ts";
 import {
   placeholderHydrateWriteCapScenario,
@@ -9,7 +12,7 @@ import {
 } from "../src/scenarios/w4-placeholder.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
+  await cleanupReferenceRustEngine();
 });
 
 function table(observation: Awaited<ReturnType<typeof runScenario>>, name: string) {
@@ -17,12 +20,12 @@ function table(observation: Awaited<ReturnType<typeof runScenario>>, name: strin
 }
 
 test(
-  "Go reference: placeholder hydration, revision, write-through, and live cap",
+  "Rust: placeholder hydration, revision, write-through, and live cap",
   async () => {
     requireRealFuse();
-    const binary = await ensureReferenceGoEngine();
+    const binary = await ensureReferenceRustEngine();
     const observation = await runScenario(placeholderHydrateWriteCapScenario, {
-      label: "go",
+      label: "rust",
       binary,
     });
     expect(observation.socket.protocolErrors).toEqual([]);
@@ -63,12 +66,12 @@ test(
 );
 
 test(
-  "Go reference: layout conversion adopts root content into the backing cache",
+  "Rust: layout conversion adopts root content into the backing cache",
   async () => {
     requireRealFuse();
-    const binary = await ensureReferenceGoEngine();
+    const binary = await ensureReferenceRustEngine();
     const observation = await runScenario(placeholderLayoutConversionScenario, {
-      label: "go",
+      label: "rust",
       binary,
     });
     expect(observation.socket.protocolErrors).toEqual([]);

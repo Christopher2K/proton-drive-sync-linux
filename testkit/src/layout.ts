@@ -130,7 +130,7 @@ export function rootKey(path: string): string {
   return hashPath(path).toString(16).padStart(16, "0");
 }
 
-/** Canonicalize an existing root the way both engines do before keying state. */
+/** Canonicalize an existing root before keying state. */
 export function canonicalRoot(root: string): string {
   try {
     return realpathSync.native(root);

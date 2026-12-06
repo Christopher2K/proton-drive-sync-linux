@@ -9,7 +9,7 @@ export type SyncFolderLinux = {
 };
 
 /**
- * Shared tray and dashboard sync commands. The Go engine owns the state; this
+ * Shared tray and dashboard sync commands. The Rust engine owns the state; this
  * module only translates the current store snapshot into one generation-
  * checked native command.
  */

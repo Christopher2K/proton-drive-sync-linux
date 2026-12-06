@@ -8,12 +8,12 @@ A **Linux** desktop app that syncs Proton Drive into a local folder. **Read `SPE
 
 - **Host UI shell:** NSH 0.7.2 — `app/` is the production TSX desktop shell (Overview/Activity/Conflicts/Settings, login, tray, autostart, single instance)
 - **Native bridge:** Rust — `ext/pds-native/` (NSH native adapter: engine supervision, Unix-socket transport, typed commands/events, first-launch flags, XDG compatibility, FUSE-aware folder opening)
-- **Sync engine:** Rust `engine-rs/` (`pds-engine`) is feature-complete, independently code-accepted, and the **packaged default**; Go `engine-go/` (`pds-engine-go`) remains staged for one release as the **explicit rollback engine**. Both are child processes behind the same JSON-line Unix socket and both own the Node sidecar
+- **Sync engine:** Rust `engine-rs/` (`pds-engine`) is feature-complete, independently code-accepted, and the **only** engine. It is a child process behind a JSON-line Unix socket and owns the Node sidecar
 - **Drive SDK sidecar:** Node.js + official [`ProtonDriveApps/sdk`](https://github.com/ProtonDriveApps/sdk) (TypeScript client module), spawned as a child process, JSON-RPC over stdio
-- **VFS:** FUSE via `fuser` (`engine-rs/src/vfs/`) and `go-fuse` (`engine-go/internal/vfs/`)
+- **VFS:** FUSE via `fuser` (`engine-rs/src/vfs/`)
 - **State:** SQLite
 
-`mygo-shell/` remains in the tree as the **one-release rollback shell**; it is no longer the production UI. The old Rust sync-engine workspace (`crates/` + the root `Cargo.toml`) was removed after the Go port reached parity (Phase 2, done 2026-11-08). `engine-rs/` is a new standalone Rust sync engine crate, not that removed workspace. The small `ext/pds-native/` Rust crate is the NSH bridge, not a sync engine — do not put sync, SQLite, FUSE, or sidecar-ownership logic there.
+R8 removed `mygo-shell/`, `engine-go/`, and every Go toolchain/build/test/package/rollback path. The NSH shell, `pds-native`, `pds-engine`, and the Node sidecar are the complete stack. The old Rust sync-engine workspace (`crates/` + the root `Cargo.toml`) was removed after the 2026 Go port; `engine-rs/` is a new standalone Rust sync engine crate, not that removed workspace. The small `ext/pds-native/` Rust crate is the NSH bridge, not a sync engine — do not put sync, SQLite, FUSE, or sidecar-ownership logic there. Historical research and screenshots may name the removed shells/engines; mark them historical and never use them as current build instructions.
 
 ## Hard rules (non-negotiable)
 
@@ -39,33 +39,32 @@ A **Linux** desktop app that syncs Proton Drive into a local folder. **Read `SPE
 - [x] M5 — Background service, login start, tray: **done 2026-10-31**
 - [x] MyGo migration Option B: **done 2026-11-05** — `crates/engine-headless/` is promoted to the production background sync service; `mygo-shell/` is a full MyGo-native UI replacement that replicates the GPUI Overview/Activity/Conflicts/Settings surface, tray, XDG autostart, single-instance lock, and `--minimized` start. The engine process loops across sign-out and sync-mode switches instead of exiting. The existing GPUI app, CLI, FUSE, and sidecar are untouched. See `docs/research/mygo-migration-poc.md`.
 - [x] MyGo migration Phase 2 (engine → Go): **done 2026-11-08** — plan in `docs/research/go-engine-migration.md`; FUSE-on-Go validated with a real kernel mount (go-fuse v2.12.1); `engine-go/` speaks the socket protocol (`pds-engine-go` binary) and the Go engine reached parity with the then-current Rust engine. The old Rust workspace (`crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`) was **removed**: at that milestone the tree was the Go engine + MyGo shell + Node sidecar, and `devenv test` was green with zero cargo references left. The later NSH shell migration and the new standalone `engine-rs/` crate are recorded below.
-- [x] NSH shell migration: **implemented and packaged 2026-12-05** — `app/` (NSH 0.7.2 TSX) replaces the MyGo dashboard; `ext/pds-native/` is the thin, generation-checked Rust bridge to the sync engine (Rust `pds-engine` or Go `pds-engine-go`) and the unchanged Node sidecar. The protocol gained additive `Hello`/`Snapshot` (authoritative auth/status/inbox/lifecycle, instance/sequence fencing) while legacy MyGo updates stay compatible. Packaging uses the Nix release-artifact model (pinned NSH tarball + `PDS_ARTIFACT` local override), Ubuntu 24.04 GTK4/WebKitGTK 6.0 staging, and a self-contained `/usr/lib/proton-drive-sync` tree. Real packaged Login/Overview smoke passed. At the migration gate the shell had 108 app tests; the current tree runs 180 passing + 1 skipped, alongside 72 passing native tests (1 ignored real-engine smoke). MyGo remains only the one-release rollback. See `docs/research/nsh-migration.md`.
-- [x] Rust engine (`engine-rs/`, `pds-engine`): **feature-complete, independently code-accepted, and the packaged default** — same process/socket boundary as Go, same SQLite/layout/sidecar contract, mirror + placeholder engines, real-kernel FUSE, strict differential parity, and bidirectional placeholder rollback. The required battery is 83 testkit tests (`bun test testkit/test`), and the aggregate `devenv test` is green. See `docs/research/rust-engine-migration.md` and `engine-rs/README.md`.
-- [x] R7 release acceptance: **accepted 2026-12-06** — independent code review ACCEPT, 83 required testkit tests, clean Ubuntu 24.04 package and installed-app acceptance, authenticated scratch-account upload/trash/sign-out, packaged bidirectional rollback, and portable static Rust and Go engines. The default flip is applied in the working tree: launcher, Nix `--set-default`, staging/install/check/smoke, CI/release assertions, and metadata now default to Rust `pds-engine`; explicit `PDS_ENGINE_BIN=…/pds-engine-go` remains the rollback.
-- [ ] R8 cleanup (pending): remove `mygo-shell/` after its NSH rollback window and `engine-go/` after the Rust rollback window, then drop the Go toolchain/build/release references. Keep `pds-engine-go` staged for the one-release rollback until then.
+- [x] NSH shell migration: **implemented and packaged 2026-12-05** — `app/` (NSH 0.7.2 TSX) replaces the former MyGo dashboard; `ext/pds-native/` is the thin, generation-checked Rust bridge to the sync engine and the unchanged Node sidecar. At the migration gate the engine could still be Rust `pds-engine` or Go `pds-engine-go`; R8 later removed the Go option. The protocol gained additive `Hello`/`Snapshot` (authoritative auth/status/inbox/lifecycle, instance/sequence fencing) while legacy MyGo-era updates stay compatible. Packaging uses the Nix release-artifact model (pinned NSH tarball + `PDS_ARTIFACT` local override), Ubuntu 24.04 GTK4/WebKitGTK 6.0 staging, and a self-contained `/usr/lib/proton-drive-sync` tree. Real packaged Login/Overview smoke passed. At the migration gate the shell had 108 app tests; the current tree runs 180 passing + 1 skipped, alongside 72 passing native tests (1 ignored real-engine smoke). See `docs/research/nsh-migration.md` (historical migration record).
+- [x] Rust engine (`engine-rs/`, `pds-engine`): **feature-complete, independently code-accepted, and the only engine** — same process/socket boundary the former Go engine used, same SQLite/layout/sidecar contract, mirror + placeholder engines, real-kernel FUSE, strict differential parity, and bidirectional placeholder rollback. R7's required battery was 83 testkit tests (`bun test testkit/test`); after R8 the harness keeps the Rust protocol/state/FUSE cases, while cross-engine differential cases are historical. See `docs/research/rust-engine-migration.md` and `engine-rs/README.md`.
+- [x] R7 release acceptance: **accepted 2026-12-06** — independent code review ACCEPT, 83 required testkit tests, clean Ubuntu 24.04 package and installed-app acceptance, authenticated scratch-account upload/trash/sign-out, packaged bidirectional rollback, and portable static Rust and Go engines. The default flip was applied in the working tree: launcher, Nix `--set-default`, staging/install/check/smoke, CI/release assertions, and metadata defaulted to Rust `pds-engine`, with the Go engine as a one-release rollback until R8.
+- [x] R8 cleanup: **complete 2026-12-06** — `mygo-shell/` and `engine-go/` are deleted; Go toolchain, module, build, test, package, CI, release, and rollback references are removed. The repository is NSH + Rust `pds-engine` + `pds-native` + Node sidecar only, with Linux x86_64 as the only target. `PDS_ENGINE_BIN` remains only a binary-path override for development/testing; there is no second engine to select.
 - [ ] Tagged-release acceptance still pending — publish and pin the amd64 NSH artifact hash in `nix/release.nix`, then run the release workflow and smoke the published package without a repository checkout. Do not describe the project as production-ready before this passes.
 
-Known non-blocking engine differences during coexistence (details in `SPEC.md` §10 and `testkit/README.md`): Rust reports an overlong remote path once as `Skipped` while Go silently drops `ENAMETOOLONG`; Go persists `nodes.mode` on a plain read of a hydrated placeholder after resume while Rust leaves it `NULL`; in plain mirror mode Go creates the in-root `.pds-vfs-backing` directory and Rust does not; Activity vs Inbox/Status projection order can vary because the pumps are independent. None block code acceptance or the rollback no-download/DB-drift assertions.
+The R6/R7 cross-engine differences (overlong remote paths, plain-read mode persistence, in-root backing directory, projection order) are **historical**; there is no Go engine to differ from anymore. They are retained in `SPEC.md` §10 and `docs/research/rust-engine-migration.md` as migration records, not current behavior.
 
 ## Linux development
 
-The host Mac is not a build target — the NSH shell, native bridge, both engines, and Node sidecar target **Linux x86_64 only**. CI and release builds use **Ubuntu 24.04**, because NSH needs GTK4 and WebKitGTK 6.0 (newer than Ubuntu 22.04's GTK 4.6). Build and test inside the pinned devenv on Linux x86_64:
+The host Mac is not a build target — the NSH shell, native bridge, engine, and Node sidecar target **Linux x86_64 only**. CI and release builds use **Ubuntu 24.04**, because NSH needs GTK4 and WebKitGTK 6.0 (newer than Ubuntu 22.04's GTK 4.6). Build and test inside the pinned devenv on Linux x86_64:
 
 ```sh
 ssh pds-linux@orb
 cd /Users/christopher/Developer/proton-drive-sync   # repo is shared into the VM
-devenv shell                                      # NSH 0.7.2, Bun, Rust, Go, Node 22, GTK4/WebKitGTK6
+devenv shell                                      # NSH 0.7.2, Bun, Rust, Node 22, GTK4/WebKitGTK6
 bun install --frozen-lockfile
 nsh check
 nsh test
 (cd ext/pds-native && cargo fmt --check && cargo test --all-targets)
 (cd engine-rs && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets)
-(cd engine-go && go vet ./... && go test ./... -short)
 (cd sidecar && npm ci --no-audit --no-fund && npm run typecheck && npm test)
 bun test testkit/test
 ```
 
-`devenv test` runs the same legs (Go engine `-short`, Rust engine `fmt`/`clippy`/tests, sidecar typecheck/tests, the 83-test `bun test testkit/test` differential harness, `nsh check`, `nsh test`, native `cargo fmt --check` + `cargo check --all-targets`) in the pinned environment; install Nix/devenv once, then it matches CI. Kernel-FUSE tests need the host's setuid `fusermount3` (`fuse3`), which Nix cannot provide. Strict startup tests compare every payload and per-stream order while keeping independent Activity/Inbox/Status pump streams separate; do not introduce scheduler-dependent global-order assertions.
+`devenv test` runs the same legs (Rust engine `fmt`/`clippy`/tests, sidecar typecheck/tests, the `bun test testkit/test` harness, `nsh check`, `nsh test`, native `cargo fmt --check` + `cargo check --all-targets`) in the pinned environment; install Nix/devenv once, then it matches CI. Kernel-FUSE tests need the host's setuid `fusermount3` (`fuse3`), which Nix cannot provide. Strict startup tests compare every payload and per-stream order while keeping independent Activity/Inbox/Status pump streams separate; do not introduce scheduler-dependent global-order assertions.
 
 The NSH runner links GTK4 and loads WebKitGTK 6.0 and the tray library at runtime. Keep `gtk4`, `webkitgtk_6_0`, `glib`, `gdk-pixbuf`, `gsettings-desktop-schemas`, `libayatana-appindicator`, and the rest of `runtimeLibs` explicit in `nix/package.nix`, `nix/devshell.nix`, and `devenv.nix`; missing runtime libs fail before a window is created. Node.js >= 20 is a runtime requirement for the sidecar (devenv pins Node 22).
 
@@ -73,24 +72,23 @@ Build and run:
 
 ```sh
 (cd engine-rs && cargo build --release --bin pds-engine)          # fast GNU dev build for tests
-./scripts/build-engine-rs-musl.sh                                 # portable release engine (packaged default)
-(cd engine-go && go build -o pds-engine-go ./cmd/pds-engine-go)   # one-release rollback
+./scripts/build-engine-rs-musl.sh                                 # portable release engine (the only packaged engine)
 nsh run .                                         # hot-reload dev host
 nsh package --target linux -o .nsh/out .          # self-contained app tree
 sudo packaging/linux/install.sh                   # or PREFIX=$HOME/.local …
 ```
 
-`nsh run .` lets `pds-native` discover an engine from the repository tree; when `PDS_ENGINE_BIN` is unset, discovery prefers `engine-rs/target/{debug,release}/pds-engine` over `engine-go/pds-engine-go` (the portable musl binary at `engine-rs/target/x86_64-unknown-linux-musl/release/pds-engine` is not in that list; select it explicitly with `PDS_ENGINE_BIN`). The engine finds the repository `sidecar/` through its discovery paths. For a packaged tree, the launcher sets `PDS_ENGINE_BIN`/`PDS_SIDECAR_DIR` to the siblings; it defaults `PDS_ENGINE_BIN` to Rust `pds-engine`, and `PDS_ENGINE_BIN=/usr/lib/proton-drive-sync/pds-engine-go` rolls back to Go. `PDS_ARTIFACT` builds the Nix package from an unpublished local artifact (see `nix/release.nix`).
+`nsh run .` lets `pds-native` discover an engine from the repository tree; when `PDS_ENGINE_BIN` is unset, discovery looks for `engine-rs/target/{debug,release}/pds-engine` (the portable musl binary at `engine-rs/target/x86_64-unknown-linux-musl/release/pds-engine` is not in that list; select it explicitly with `PDS_ENGINE_BIN`). The engine finds the repository `sidecar/` through its discovery paths. For a packaged tree, the launcher sets `PDS_ENGINE_BIN`/`PDS_SIDECAR_DIR` to the siblings; it defaults `PDS_ENGINE_BIN` to the single `pds-engine` binary. `PDS_ENGINE_BIN` is now only a path override, not an engine-selection or rollback switch. `PDS_ARTIFACT` builds the Nix package from an unpublished local artifact (see `nix/release.nix`).
 
 Notes:
 
-- The repo may sit on a virtiofs share in the VM: **inotify events are unreliable there**, so the fsnotify/`notify`-based engine tests can flake under load (`go test ./...` in `engine-go/`, `cargo test` in `engine-rs/`). They pass on VM-native disk (copy the tree to `~/pds-src`).
-- The NSH shell is a GTK4/WebKitGTK app, not a Go/MyGo frame. The old `ui.NewTester` screenshot workflow belongs to the MyGo rollback shell and must not be used for current docs; capture packaged runtime screenshots instead (see `docs/screenshots/README.md`).
-- MyGo remains only as the one-release rollback. Do not add new features or tests to `mygo-shell/`; if it must be run, follow its own module/toolchain requirements without changing the shared NSH dev environment for it.
+- The repo may sit on a virtiofs share in the VM: **inotify events are unreliable there**, so the `notify`-based engine tests can flake under load (`cargo test` in `engine-rs/`). They pass on VM-native disk (copy the tree to `~/pds-src`).
+- The NSH shell is a GTK4/WebKitGTK app, not a Go/MyGo frame. The former `ui.NewTester` screenshot workflow belonged to the removed MyGo shell and must not be used; run `nsh test` for headless assertions and capture packaged runtime screenshots for visual evidence (see `docs/screenshots/README.md` and `.opencode/skills/`).
+- `mygo-shell/` and `engine-go/` are removed. Do not reintroduce a second shell or engine, Go toolchain steps, or a rollback path. Compatibility names that survive in code (for example the legacy engine socket variable) are upgrade shims, not evidence that Go is supported.
 
-## Engine timing gotchas (learned in the Rust era, M4; invariants carry into both engines)
+## Engine timing gotchas (Rust, carried over from the migration)
 
-These notes pre-date the Go port. The same watcher/delete/guard timing invariants live in `engine-go/` and `engine-rs/` and their tests; trust the current code, not the old Rust type names.
+These invariants were learned before the Go port and were preserved through it; they now live in `engine-rs/` and its tests. Trust the current code, not old type names.
 
 - **Tests must synchronize on the watcher, not initial sync.** A fixture that returns when initial-sync materializes files can beat the watcher attach (step 3 of `run()`); any file written immediately after is invisible to inotify. That was the "rotating flake" hitting a different engine test each run under VM load. Fix: `EngineHandle::wait_for_watcher` (Arc<AtomicBool> flipped right after `start_watcher`).
 - **`apply_remote_delete` cannot trust `sync_state`** — a local write inside the 500 ms debounce window leaves the row `Synced` while the disk content is already new. Hash before deleting (same discipline as `apply_node_upsert`). Found by the soak battery.
@@ -99,7 +97,7 @@ These notes pre-date the Go port. The same watcher/delete/guard timing invariant
 
 ## Historical Rust-era fuser / FUSE gotchas (M3.1; old workspace removed 2026-11-08)
 
-Kept as history only. Current FUSE code is Go/go-fuse under `engine-go/internal/vfs/` and Rust/fuser under `engine-rs/src/vfs/`; do not reintroduce the removed `crates/` workspace or Rust VFS code from it.
+Kept as history only. Current FUSE code is `fuser` under `engine-rs/src/vfs/`; the former Go `go-fuse` implementation was removed in R8. Do not reintroduce the removed `crates/` workspace, the Go engine, or Rust VFS code from it.
 
 - **A `Filesystem` method that never replies wedges the kernel caller** (not just that request): `read_dir` hangs with no error, no panic. Every path must consume `reply` exactly once.
 - **A reply with the wrong data can fail silently at the mount level.** The M3.1 bug: `Tree::node("")` returned `None` for the root (`""` is not in `by_path`), so root `getattr` answered ENOENT; the kernel then failed *all* `read_dir` on the mountpoint with ENOENT while `mount | grep` still showed the fs present and `init`/`getattr` logs looked healthy. Test the root-inode path explicitly.
@@ -156,17 +154,15 @@ proton-drive-sync/
 ├── nsh.json / nsh.lock     # NSH 0.7.2 manifest, window/app metadata, pinned local deps
 ├── app/                    # Production TSX UI (NSH 0.7.2)
 ├── ext/pds-native/         # Thin Rust native bridge (engine host, socket, XDG, autostart)
-├── engine-rs/              # Rust sync engine (pds-engine; packaged default)
-├── engine-go/              # Go sync engine (pds-engine-go; one-release rollback)
+├── engine-rs/              # Rust sync engine (pds-engine; the only engine)
 ├── sidecar/                # Node.js + official Proton Drive SDK
-├── testkit/                # Differential/strict/real-FUSE/rollback harness
+├── testkit/                # Rust protocol/state/FUSE/rollback harness
 ├── nix/                    # Flake package/devshell, NSH pin, release-artifact pins
 ├── packaging/linux/        # Launcher, staging, install script, desktop/appstream/icon
-├── mygo-shell/             # Frozen one-release rollback shell (do not extend)
-└── docs/                   # Research, screenshots, runbooks
+└── docs/                   # Research (historical where marked), screenshots, runbooks
 ```
 
-The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08). The remaining Rust is `ext/pds-native/` (NSH bridge) and `engine-rs/` (the new standalone sync engine).
+The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08), the Go engine and MyGo shell were removed in R8 (2026-12-06), and the remaining Rust is `ext/pds-native/` (NSH bridge) and `engine-rs/` (the standalone sync engine).
 
 ## Conventions
 
@@ -178,21 +174,25 @@ The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08). 
   (`bun run lint`). Only `app/native.ts` may import `pds-native`.
 - Native bridge: `cargo fmt --check` and `cargo check --all-targets` (or
   `cargo test --all-targets`) clean; keep sync/auth/FUSE/sidecar ownership in the
-  engine process (Rust `engine-rs/` or Go `engine-go/`), never in `pds-native`.
+  engine process (`engine-rs/`), never in `pds-native`.
 - Rust engine: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
   and `cargo test --locked --all-targets` clean in `engine-rs/`; the release gate
-  adds the 83-test testkit battery and real-kernel FUSE on native disk.
+  adds the testkit battery and real-kernel FUSE on native disk.
   Release/staging binaries come from `scripts/build-engine-rs-musl.sh`
   (`x86_64-unknown-linux-musl`, static), never from the devenv GNU build: a
   `/nix/store` interpreter cannot execute after `dpkg -i` on a clean Ubuntu
   host. Keep normal GNU fmt/clippy/tests and the Nix `pds-engine` package
   semantics unchanged.
-- Go: `go vet ./...` clean, `gofmt`-clean (`engine-go/`; `mygo-shell/` is frozen).
+- Source comments: historical Go/MyGo comparisons may stay for migration context
+  (for example "matches the former Go pump order"), but never describe Go as a
+  present implementation, build target, or rollback. New comments should say
+  "the former Go engine" or drop the comparison. Do not add `engine-go/`,
+  `mygo-shell/`, `go.mod`, Go test/build steps, or any second-engine discovery.
 - Sidecar: TypeScript, strict mode, ESM. SDK version pinned exactly in `package.json`.
 - Commit messages: conventional commits (`feat:`, `fix:`, `chore:` …) — they
   drive the changelog (`cliff.toml`), so keep scopes meaningful.
 - Releases: single product version (`version` in `sidecar/package.json`);
-  `scripts/release.sh` mirrors it to the sidecar `APP_VERSION`, MyGo rollback,
+  `scripts/release.sh` mirrors it to the sidecar `APP_VERSION`,
   `engine-rs/Cargo.toml`/`Cargo.lock`, Nix derivations, `nsh.json`/`nsh.lock`, and
   `ext/pds-native`. Cut releases
   only via `scripts/release.sh <major|minor|patch>` — it bumps every version
@@ -204,20 +204,19 @@ The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08). 
   `push: tags`, hence the explicit dispatch. `scripts/check-versions.sh` runs
   in CI to catch drift. `actionlint` + `shellcheck` are in the devenv — run
   them after touching workflows or release scripts. Release smoke checks must
-  test each binary with its own `test -x`; passing both paths to one `test -x`
-  is invalid.
+  test the `pds-engine` binary with its own `test -x`; passing multiple paths
+  to one `test -x` is invalid.
 - Packaging is the **Nix release-artifact model**: `nix/package.nix` installs
-  the pinned NSH tarball (runner + `nsh/`) and adds the Nix-built Rust default
-  engine, the Go rollback engine, and the sidecar; `nix/release.nix` holds the
+  the pinned NSH tarball (runner + `nsh/`) and adds the Nix-built Rust engine
+  and the sidecar; `nix/release.nix` holds the
   URLs/hashes, and
   `PDS_ARTIFACT` overrides them for local builds. The release tree is
   self-contained under `/usr/lib/proton-drive-sync` with a
   `bin/proton-drive-sync` launcher; autostart points at that launcher via
   `PDS_AUTOSTART_EXE`. `packaging/linux/check-staging.sh` rejects Nix-store
-  ELF interpreters/dependencies and requires both staged engines to be static
-  unless `PDS_ALLOW_NIX_STORE=1` is set for an intentional Nix-store tree. The
-  launcher/Nix default engine is Rust `pds-engine`; `--set-default
-  PDS_ENGINE_BIN` keeps the explicit Go rollback override working.
+  ELF interpreters/dependencies and requires the staged `pds-engine` to be
+  static unless `PDS_ALLOW_NIX_STORE=1` is set for an intentional Nix-store
+  tree. There is no alternative engine or rollback binary to stage.
 - NSH release acceptance is not finished until the published amd64 artifact hash
   is pinned and the packaged app passes a clean-machine smoke run. Do not claim
   production readiness before then.

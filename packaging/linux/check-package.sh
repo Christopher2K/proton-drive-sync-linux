@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Verify built release archives carry both sync engines.
+# Verify built release archives carry the Rust sync engine.
 #
-# During the Rust/Go coexistence window every .deb, .rpm, and tarball must
-# include `pds-engine` (the packaged default) and `pds-engine-go` (the
-# one-release rollback) inside the self-contained /usr/lib/proton-drive-sync
-# tree.
+# Every .deb, .rpm, and tarball must include `pds-engine` inside the
+# self-contained /usr/lib/proton-drive-sync tree.
 #
 # Usage: packaging/linux/check-package.sh <archive> [archive ...]
 set -euo pipefail
@@ -23,8 +21,6 @@ check_listing() { # <archive> <listing>
   # SIGPIPE failure on large package listings.
   grep -qE '(^|/)pds-engine$' <<<"$listing" \
     || fail "$archive is missing pds-engine"
-  grep -qE '(^|/)pds-engine-go$' <<<"$listing" \
-    || fail "$archive is missing pds-engine-go"
   grep -qE '(^|/)bin/proton-drive-sync$' <<<"$listing" \
     || fail "$archive is missing the proton-drive-sync launcher"
 }
@@ -52,4 +48,4 @@ for archive in "$@"; do
   check_listing "$archive" "$listing"
 done
 
-echo "check-package: all archives carry pds-engine, pds-engine-go, and the launcher"
+echo "check-package: all archives carry pds-engine and the launcher"

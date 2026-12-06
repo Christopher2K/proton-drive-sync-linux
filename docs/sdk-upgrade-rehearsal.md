@@ -37,10 +37,11 @@ before touching `patches/`.
 ## 2. RPC contract check (Rust side)
 
 The Rust host pins the protocol in `docs/protocol.md` and decodes it in
-`crates/sidecar-client/src/jsonrpc.rs`. For the new SDK version:
+`engine-rs/src/sidecar/jsonrpc.rs`. For the new SDK version:
 
-- Start the sidecar (`npm start`) and run `cargo test -p pds-sidecar-client`
-  — the mock is in-process and SDK-independent, so a live smoke is the only
+- Start the sidecar (`npm start`) and run the Rust sidecar tests:
+  `(cd engine-rs && cargo test --locked --all-targets sidecar)`.
+  The mock is in-process and SDK-independent, so a live smoke is the only
   real check: `npm run smoke` (needs Linux-native `node_modules`, Node 22).
 - Watch for `transfer.done`/`transfer.error`/`drive.event` payload drift.
   The engine ignores unknown notification fields, but renamed or retyped
@@ -50,19 +51,23 @@ The Rust host pins the protocol in `docs/protocol.md` and decodes it in
 ## 3. Engine battery
 
 ```sh
-cargo test -p pds-core          # engine + placeholders + soak
-cargo test -p pds-vfs-linux --test fuse_e2e   # real-kernel mount (VM)
+(cd engine-rs && cargo fmt --check)
+(cd engine-rs && cargo clippy --locked --all-targets -- -D warnings)
+(cd engine-rs && cargo test --locked --all-targets)   # engine + placeholders + soak; real-kernel FUSE on native disk
 ```
 
-The soak tests (`tests/soak.rs`) exist to catch ordering changes in
-conflict handling that single-shot tests miss.
+The soak tests exist to catch ordering changes in conflict handling that
+single-shot tests miss. Kernel-FUSE cases self-skip without `/dev/fuse` and a
+setuid `fusermount3`; run the release gate on VM-native disk.
 
 ## 4. Live E2E (before shipping the upgrade)
 
-Scratch-account live run per `docs/e2e-m1.md`: upload, revision upload,
-conflict (edit both sides), trash, event stream resume. SDK behavior
-differences (retry classification, event shapes, error codes) only show
-against the real API.
+Use a scratch account and an isolated root. Follow the current packaged/live
+acceptance steps in `docs/research/rust-engine-migration.md` §12; do not use
+the historical `docs/e2e-m1.md` CLI runbook, which targets the removed Rust
+workspace. Cover upload, revision upload, conflict (edit both sides), trash,
+and event-stream resume. SDK behavior differences (retry classification, event
+shapes, error codes) only show against the real API.
 
 ## 5. Land
 

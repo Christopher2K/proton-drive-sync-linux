@@ -1,3 +1,8 @@
+> **Historical record (pre-NSH M1, Rust CLI removed).** These results belong to
+> the old `pds` CLI and removed workspace. They are retained for migration
+> history; current behavior and tests are documented in `README.md` and
+> `AGENT.md`.
+
 # M1 live E2E results (scratch account llcoolchris.test@proton.me, 2026-10-24)
 
 | Step | Feature | Result |

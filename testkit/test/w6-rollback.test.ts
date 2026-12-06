@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import {
@@ -14,15 +12,11 @@ import {
 } from "../src/rollback.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
-async function engines(): Promise<{ go: DrillEngine; rust: DrillEngine }> {
-  return {
-    go: { label: "go", binary: await ensureReferenceGoEngine() },
-    rust: { label: "rust", binary: await ensureReferenceRustEngine() },
-  };
+async function rust(): Promise<DrillEngine> {
+  return { label: "rust", binary: await ensureReferenceRustEngine() };
 }
 
 const FILES: DrillFile[] = [
@@ -58,81 +52,60 @@ function expectCleanup(report: {
 }
 
 test(
-  "cross-engine root resume: Go seed, Rust and Go reuse state without re-download",
+  "restart/resume: a second Rust phase reuses state without re-download",
   async () => {
-    const { go, rust } = await engines();
+    const engine = await rust();
     const report = await runCrossEngineResume({
-      label: "w6-resume-go-rust-go",
+      label: "w6-resume-rust",
       files: FILES,
       mode: "mirror",
-      engines: [go, rust, go],
+      engines: [engine, engine],
     });
     expectCleanup(report);
     expect(report.seedDownloads).toHaveLength(FILES.length);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "go"]);
+    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust"]);
     for (const phase of report.phases) expectReused(phase);
   },
   300_000,
 );
 
 test(
-  "bidirectional rollback drill: Go -> Rust -> Go copies reuse state without re-download",
+  "rollback drill: Rust -> Rust -> Rust copies reuse state without re-download",
   async () => {
-    const { go, rust } = await engines();
+    const engine = await rust();
     const report = await runRollbackDrill({
-      label: "w6-rollback-go-rust-go",
+      label: "w6-rollback-rust",
       files: FILES,
       mode: "mirror",
-      seed: go,
-      second: rust,
-      third: go,
+      seed: engine,
+      second: engine,
+      third: engine,
     });
     expectCleanup(report);
     expect(report.seedDownloads).toHaveLength(FILES.length);
     expect(report.copiedExternalState).toEqual([true, true]);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "go"]);
+    expect(report.phases.map((phase) => phase.engine)).toEqual(["rust", "rust"]);
     for (const phase of report.phases) expectReused(phase);
   },
   300_000,
 );
 
 test(
-  "diagnostic: a checkpointed Go mirror root resumes in Rust without re-download",
+  "diagnostic: a checkpointed Rust mirror root resumes without re-download",
   async () => {
-    const { go, rust } = await engines();
+    const engine = await rust();
     const report = await runRollbackDrill({
-      label: "w6-rollback-go-rust-go-checkpointed",
+      label: "w6-rollback-rust-checkpointed",
       files: FILES,
       mode: "mirror",
-      seed: go,
-      second: rust,
-      third: go,
+      seed: engine,
+      second: engine,
+      third: engine,
       checkpointBeforeCopy: true,
     });
     expectCleanup(report);
     expect(report.seedDownloads).toHaveLength(FILES.length);
     expect(report.copiedExternalState).toEqual([true, true]);
-    for (const phase of report.phases) expectReused(phase);
-  },
-  300_000,
-);
-
-test(
-  "bidirectional rollback drill: Rust -> Go -> Rust copies reuse state without re-download",
-  async () => {
-    const { go, rust } = await engines();
-    const report = await runRollbackDrill({
-      label: "w6-rollback-rust-go-rust",
-      files: FILES,
-      mode: "mirror",
-      seed: rust,
-      second: go,
-      third: rust,
-    });
-    expectCleanup(report);
-    expect(report.seedDownloads).toHaveLength(FILES.length);
-    expect(report.copiedExternalState).toEqual([true, true]);
-    expect(report.phases.map((phase) => phase.engine)).toEqual(["go", "rust"]);
     for (const phase of report.phases) expectReused(phase);
   },
   300_000,

@@ -60,7 +60,7 @@ export type ShellStartup = {
 
 /** The native boundary injected into the shell; tests provide fakes. */
 export type ShellDependencies = {
-  /** The generation-checked Go engine bridge. */
+  /** The generation-checked native engine bridge. */
   engine: EngineBridge;
 
   /** Linux autostart and FUSE-aware folder opening. */

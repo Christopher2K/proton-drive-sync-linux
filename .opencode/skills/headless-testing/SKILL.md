@@ -1,86 +1,97 @@
 ---
 name: Headless UI testing
-description: Drive the mygo-shell UI headlessly — click buttons, type, assert states, and capture rendered frames with mygo's ui.NewTester from plain go test; plus what doesn't work (headless sway, wlrctl, agent-device)
+description: Drive the NSH TSX shell headlessly with nsh test — open the real app against a fake native bridge, click/type/assert, and take target-host screenshots; the former MyGo ui.NewTester workflow is gone
 ---
 
-Interact with the app's UI **without a display server and without touching
-the user's session**: mygo ships an in-process Tester
-(`github.com/egoist/mygo/ui`, `ui/headless.go`) that renders the real view
-in memory and feeds it real pointer/keyboard events. Everything below is
-proven in `mygo-shell/folder_ui_test.go` — read it for working examples.
+Interact with the production shell **without a display server and without
+touching the user's session** using NSH's built-in test host. `nsh test` runs
+each `*.test.tsx`/`*.test.ts` file that imports `nsh/test`, on an engine of its
+own, and `nsh test --target linux` can render a real GTK window when needed.
 
-## Setup
+The old MyGo `ui.NewTester` / `go test` workflow is **gone** with `mygo-shell/`
+(removed in R8). Do not add Go tests or use the MyGo Tester.
 
-A test is a normal `go test` in `mygo-shell/` (package `main`, so the
-private `app` struct and view are reachable):
+## Run
 
-```go
-a := newApp()
-a.mu.Lock()
-a.phase = phaseRunning        // skip the splash; or phaseNeedsLogin etc.
-a.root = "/tmp/pds-user-test-root"
-a.mu.Unlock()
-tt := ui.NewTester(a.view, 1080, 720)  // width, height in DIPs
-a.setPage(pageSettings)
-tt.Frame()                     // settle frames after direct state mutation
+```sh
+nsh test                                  # all app tests, headless
+nsh test app/app.test.tsx --filter "login" # one file / matching names
+nsh check                                 # TSX type and contract checks
 ```
 
-`ui.NewTester(view, w, h)` starts the app's real view function. Two
-elements given the same key panic — the Tester is strict, which surfaces
-key bugs tests would otherwise miss.
+`devenv test` includes `nsh check` + `nsh test` alongside the Rust/native,
+sidecar, and testkit suites. Use focused filters while iterating; use the full
+suite before handoff.
 
-## Interacting (clicking, typing, asserting)
+## How the shell is opened
 
-```go
-tt.HasText("Change…")          // bool: any element shows this text
-tt.Texts()                     // every visible string — use in failure messages
-tt.Click("Change…")            // click center of the element showing that
-                               // label; error if absent or off-window
-tt.ClickAt(x, y)               // click at DIP coordinates
-tt.Type("text")                // type into the focused text input
-tt.Key(ui.Mods(0), ui.KeyTab)  // press a key; TypeKey for key+text combos
-tt.Frame()                     // force a settled frame after mutating state
+Tests mount the **real shell** with synchronous fake native modules. The
+fixture lives at `app/features/lifecycle/host-fixture.tsx`; production still
+imports `pds-native` only in `app/native.ts`. Example from `app/app.test.tsx`:
+
+```tsx
+import type { App } from "nsh/test";
+import { expect, open, test } from "nsh/test";
+
+const app = await open("./features/lifecycle/host-fixture.tsx", {
+  platform: "linux",
+  host: { params: { minimized: false, version: "0.6.4" } },
+});
+
+await app.waitFor("id:nav-overview");
+expect(app.texts()).toContain("Overview");
+await app.press("id:nav-settings");
+await app.press("id:settings-autostart");
+await app.waitUntil(() => /* fake bridge recorded the call */ true);
 ```
 
-Gotchas learned here:
+The fixture exposes fake engine/linux/startup/openUrl calls and pushes engine
+events through NSH's host. Read
+`app/features/lifecycle/host-fixture.tsx` and
+`app/features/engine/fake-bridge.ts` before adding a new interaction.
 
-- Handlers that end in `a.invalidate()` are **no-ops in the Tester** —
-  `a.win` is nil there, and `invalidate` drops the redraw. After calling
-  such a handler (e.g. `a.beginFolderChange()`), call `tt.Frame()` yourself.
-- For flows where the modal field is driven through app state (cleaner than
-  simulating caret movement), set the state, `tt.Frame()`, then click the
-  confirm button — see `TestFolderChangeConfirm`.
-- Time stands still in the Tester; `tt.Advance(d)` moves it for anything
-  time-based (animations, debounces, double-click windows).
+## Selecting and acting
 
-## Visual checks without a compositor
+- `app.waitFor("id:…")` / `app.waitFor("text:…")` waits for the element.
+- `app.press("id:…")` or `app.press("Visible label")` clicks it.
+- `app.type("id:…", "…")` enters text in that field; `app.hover("id:…")` for
+  hover styles.
+- `app.texts()` returns every visible string — use it in failure messages.
+- `app.waitUntil(() => condition)` is the only wait mechanism; never sleep.
+- `app.enabled("id:…")` checks disabled state.
+- `app.window("main").state()` reads `visible`, `focused`, and `bounds`;
+  `main.pressClose()`, `app.reopen()`, `app.quitRequest()` cover lifecycle.
+- `app.storage().records` is how the host fixture exposes recorded native
+  calls to assertions.
 
-`tt.Image()` returns the settled frame as `*image.RGBA` — encode it to PNG
-and read it back to verify rendering pixel-for-pixel:
+Keep tests deterministic: drive state through the fake bridge rather than
+waiting on real timers, and prefer `testID`s (`id:…`) over visible copy for
+selectors unless the copy is the behavior under test.
 
-```go
-f, _ := os.Create("/tmp/opencode/render.png")
-png.Encode(f, tt.Image())
+## Screenshots and visual checks
+
+Headless runs **draw nothing**, so `app.screenshot()` only produces pixels
+under a real target host:
+
+```sh
+nsh test app/app.test.tsx --target linux --filter "overview"
 ```
 
-This is a genuine render of the app (in-memory software renderer). Use it
-for layout/spacing verification; use the real-window screenshot
-(`niri msg action screenshot-window --id <ID>`, see the screenshots skill)
-only when GTK/font/tray fidelity matters.
+Inside the test, `await app.screenshot("/tmp/opencode/overview.png")` saves the
+window. The test host runs windows in the background by default; add
+`--foreground` only when the run must behave like an active app. Screenshots
+from `--target linux` are real GTK/WebKit frames; use them for visual proof.
+For a packaged app rather than the test host, follow the screenshots skill
+(no focus stealing; `niri msg action screenshot-window`).
 
-## What does NOT work (tested 2026-11-07 — don't repeat)
+## Boundaries and dead ends
 
-- **Headless sway** (`WLR_BACKENDS=headless`): runs and screenshots fine
-  (grim against its `wayland-2` socket), but interaction is impossible:
-  `swaymsg seat seat0 cursor …` silently no-ops (seat has no input devices,
-  capabilities = 0); `wlrctl` pointer events connect but never reach the
-  client; `wlrctl keyboard type` / `wtype` send without error but with no
-  observable effect on this app.
-- **agent-device MCP**: its Linux backend is X11-only (xdotool + AT-SPI);
-  errors immediately on Wayland.
-- **ydotool on the user's session**: kernel-level injection lands on
-  whatever the user has focused. Forbidden — it steals their input.
-- **VM**: works but heavyweight; the Tester covers everything it would.
-
-Decision rule: interaction or assertions → Tester; static screenshot of
-the real app → `screenshot-window`; never focus, never ydotool.
+- Never spawn the real engine, read/write real XDG state, or use a production
+  sync root in a UI test; the fixture exists for exactly this reason.
+- Do not use the removed `mygo-shell` or `pds-engine-go`; there is no Go test
+  leg.
+- `agent-device`'s Linux backend is X11-only and fails on Wayland. `ydotool`
+  injects into whatever the user has focused — forbidden.
+- Headless sway/wlrctl input was tested before the NSH migration and does not
+  reach this app; don't repeat it. Use `nsh test` for interaction and
+  `nsh test --target linux` for rendered checks.

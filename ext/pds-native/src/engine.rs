@@ -38,8 +38,9 @@ impl Engine {
     ///
     /// The engine executable is resolved from `PDS_ENGINE_BIN` or next to the
     /// app. `root` defaults to `$PDS_SYNC_ROOT` or `~/ProtonDrive`; `socket`
-    /// defaults to `$PDS_ENGINE_GO_SOCK`, `$XDG_RUNTIME_DIR/pds-engine-go.sock`,
-    /// or the system temporary directory. The child inherits the full
+    /// defaults to `$PDS_ENGINE_GO_SOCK`, a `pds-engine-go.sock` file in
+    /// `$XDG_RUNTIME_DIR`, or the system temporary directory (the legacy names
+    /// are kept for protocol compatibility). The child inherits the full
     /// environment. Failures after a generation is allocated arrive as
     /// `starting` + `stopped` events.
     pub fn start(

@@ -1,6 +1,6 @@
 ---
 name: Screenshots
-description: How to capture and show screenshots of the app/desktop on this machine (Wayland/niri, grim) whenever a change needs visual verification
+description: How to capture and show screenshots of the NSH app/desktop on this machine (Wayland/niri, grim) whenever a change needs visual verification
 ---
 
 Take a real screenshot and embed it in the reply **every time** a UI change
@@ -8,9 +8,8 @@ should be shown or verified — never claim a visual fix without one. Never use
 `browser.preview` or `html_preview` for native app work; they cannot show this
 app.
 
-For **interaction** (clicking, typing, state assertions) use mygo's
-`ui.NewTester` instead — see the headless-testing skill; screenshots only
-verify rendering.
+For **interaction** (clicking, typing, state assertions) use `nsh test` instead
+— see the headless-testing skill. Screenshots only verify rendering.
 
 ## Tool: grim (Wayland)
 
@@ -32,7 +31,7 @@ window by ID directly, **without focusing it**, wherever it sits:
 
 ```sh
 export XDG_RUNTIME_DIR=/run/user/1000 NIRI_SOCKET=/run/user/1000/niri.wayland-1.1777.sock
-# Find the window id (test instance: App ID "proton-drive-sync")
+# Find the window id (NSH test/dev instance: App ID "proton-drive-sync")
 niri msg windows | grep -B4 '"proton-drive-sync"'
 # Capture just that window; focus stays wherever the user left it
 niri msg action screenshot-window --id <ID>
@@ -77,64 +76,48 @@ actually verify the claim before finishing — a screenshot that wasn't
 inspected proves nothing. Compare against the reference design, not against
 "looks plausible".
 
-## Headless UI automation (BEST: mygo Tester, no display needed)
+## Headless UI automation (BEST: nsh test, no display needed)
 
 For **interacting** with the app (clicking buttons, typing, asserting UI
-states) don't use a compositor at all — mygo ships an in-process Tester
-(`ui.NewTester`) that renders frames in memory and drives the view with
-real input events:
+states) don't use a compositor at all. NSH ships a headless test host:
 
-```go
-// mygo-shell/folder_ui_test.go has full examples. Sketch:
-a := newApp()
-a.mu.Lock(); a.phase = phaseRunning; a.root = "/tmp/x"; a.mu.Unlock()
-tt := ui.NewTester(a.view, 1080, 720)
-a.setPage(pageSettings)
-tt.Frame()
-tt.HasText("Change…")     // assert UI state
-tt.Click("Change…")       // click by visible label (or a.beginFolderChange()
-                          // for handlers that need a.mu/win — see note)
-tt.Click("Cancel")
+```tsx
+import { expect, open, test } from "nsh/test";
+
+const app = await open("./features/lifecycle/host-fixture.tsx", {
+  platform: "linux",
+  host: { params: {} },
+});
+await app.waitFor("id:nav-settings");
+await app.press("id:nav-settings");
+expect(app.texts()).toContain("Preferences");
 ```
 
-Notes:
-- `Tester.Click(label)` clicks the center of the element showing that text.
-- App handlers that call `a.invalidate()` need `a.win != nil`, which the
-  Tester doesn't set — call the state-changing method, then `tt.Frame()`.
-- `tt.Image()` returns the rendered frame (`*image.RGBA`); `png.Encode` it
-  for pixel-level visual checks without any display server.
-- `go test ./...` runs these; no window, no Wayland, no focus stealing.
+Run `nsh test` (see the headless-testing skill). Headless runs draw nothing;
+for a rendered test window use `nsh test --target linux`, which can save a real
+GTK frame with `app.screenshot(path)`. Screenshots of the real app window still
+matter when GTK/font/tray fidelity is the point.
 
-## Screenshot-only checks of the real (windowed) app
+## App-specific workflow (proton-drive-sync)
 
-`niri msg action screenshot-window --id <ID>` (details above) captures the
-real window without focusing it — use that when pixel-exact rendering of
-the real app matters (fonts, GTK theming, tray). For logic and layout
-assertions, prefer the Tester.
+1. Build the engine if changes warrant it:
+   `./scripts/build-engine-rs-musl.sh` (portable) or a local
+   `cargo build --release --bin pds-engine` for tests.
+2. Run an isolated instance. For the dev host:
+   `PDS_SYNC_ROOT=/tmp/pds-user-test-root PDS_ENGINE_BIN="$PWD/engine-rs/target/release/pds-engine" nsh run .`
+3. Use only the test instance and a scratch account at most. Never touch the
+   user's production root (`~/ProtonDrive`), its engine process, or its
+   installed app.
+4. Wait for the window and the expected state; screenshot the window by ID
+   (no focus — see above), read it, embed it.
+5. For packaged smoke, use the staged launcher and its isolated
+   `PDS_SYNC_ROOT`/`PDS_APP_DIR`; do not run an installed production instance.
 
-## App-specific workflow (proton-drive-sync test instance)
+## Dead ends (tested before the NSH migration, don't repeat)
 
-1. Make sure the app is running (PID in `/tmp/pds-user-test-runtime/app.pid`;
-   `ps aux | grep "[.]\/proton-drive-sync"`).
-2. Rebuild first: `cd mygo-shell && go build -o proton-drive-sync .`
-3. Restart it to pick up changes: kill the PID, kill the engine
-   (`pds-engine-headless`), `fusermount3 -uz` stale mounts, remove stale
-   sockets in `/run/user/1000/`, relaunch with the LD_LIBRARY_PATH block (see
-   the runtime notes in this repo's session history or `mygo-shell/` scripts).
-4. Wait a few seconds for the engine (status bar shows live counts when up).
-5. Screenshot the window by ID (no focus — see above), read it, embed it.
-
-Never screenshot or touch the user's production instance (PID ~2136, FUSE on
-`~/ProtonDrive`) — only the test instance with `PDS_SYNC_ROOT=/tmp/pds-user-test-root`.
-
-## Dead ends (tested 2026-11-07, don't repeat)
-
-- **Headless sway** (`WLR_BACKENDS=headless`): runs the app fine and grim
-  screenshots work against its display, but `swaymsg seat seat0 cursor …`
-  injects nothing (seat capabilities = 0, no input devices), and `wlrctl`
-  pointer moves/clicks connect but never reach the client. Keyboard
-  (`wlrctl keyboard type`, `wtype`) sends without error but has no
-  observable effect on this app. Not usable for interaction.
+- **Headless sway** (`WLR_BACKENDS=headless`): runs an app and grim screenshots
+  work, but input injection (`swaymsg seat seat0 cursor …`, `wlrctl`,
+  `wtype`) never reaches this app. Not usable for interaction.
 - **agent-device MCP**: its Linux backend is X11-only (needs xdotool /
   AT-SPI; errors out on Wayland).
 - **ydotool on the user's session**: injects at kernel level → lands on

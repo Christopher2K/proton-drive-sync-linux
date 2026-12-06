@@ -33,9 +33,9 @@ import {
 /**
  * Multi-phase engine orchestration for W6 regression drills.
  *
- * `runScenario` deliberately owns one engine per workspace. Cross-engine
+ * `runScenario` deliberately owns one engine per workspace. Cross-process
  * resume, crash/restart recovery, and rollback drills need to start several
- * engines on the same (or a copied) root while keeping the same cleanup
+ * engine phases on the same (or a copied) root while keeping the same cleanup
  * guarantees. This module provides that lower-level surface without changing
  * the single-phase scenario contract.
  */
@@ -388,9 +388,9 @@ export function copyRootWithState(
 }
 
 /**
- * Wrapper executable that chooses the engine through `PDS_ENGINE_BIN`, the
- * production selection mechanism. Tests pass `PDS_ENGINE_BIN` in the engine
- * environment, so a missing or ignored override fails the phase.
+ * Wrapper executable that launches the engine named by `PDS_ENGINE_BIN`. Tests
+ * pass `PDS_ENGINE_BIN` in the engine environment, so a missing or ignored
+ * override fails the phase.
  */
 export function createEngineSelector(workspace: IsolatedWorkspace): string {
   const path = workspace.file("engine-selector.sh");

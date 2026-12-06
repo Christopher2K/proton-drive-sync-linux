@@ -2,10 +2,10 @@
 # Stage the output of `nsh package --target linux` into the FHS install tree
 # used by the release tarball and by packaging/nfpm.yaml.
 #
-# Both sync engines are staged during the Rust/Go coexistence window:
+# The self-contained app tree carries the Rust sync engine plus the vendored
+# Node sidecar:
 #
-#   <app>/pds-engine      Rust engine (packaged default)
-#   <app>/pds-engine-go   Go engine (one-release rollback via PDS_ENGINE_BIN)
+#   <app>/pds-engine      Rust engine
 #
 # Usage:
 #   packaging/linux/stage-nsh.sh \
@@ -13,21 +13,12 @@
 #       --sidecar <sidecar-dir> \
 #       --staging <staging-dir> \
 #       --engine <pds-engine> \
-#       --engine-go <pds-engine-go> \
 #       [--version <version>]
 #
-# Both engines are required: the launcher defaults to Rust, so staging Go
-# alone would produce a tree whose default engine is missing. The Go engine
-# stays beside Rust for the one-release rollback window.
-#
-# The legacy positional form keeps the historical argument order and also
-# requires the Rust engine through PDS_ENGINE_RUST_BIN:
-#   PDS_ENGINE_RUST_BIN=<pds-engine> \
-#     packaging/linux/stage-nsh.sh <nsh-package-dir> <pds-engine-go> \
+# The legacy positional form keeps the historical argument order with the
+# engine slot now naming the Rust engine:
+#   packaging/linux/stage-nsh.sh <nsh-package-dir> <pds-engine> \
 #       <sidecar-dir> <staging-dir> [version]
-# It is kept only so old call sites fail loudly instead of silently staging a
-# Rust-default launcher with no Rust binary; new callers should use the named
-# form above.
 #
 # <nsh-package-dir> is the directory nsh writes, named after the app
 # (`Proton Drive Sync`), containing:
@@ -42,8 +33,7 @@
 #   staging/lib/proton-drive-sync/
 #     ProtonDriveSync
 #     nsh/
-#     pds-engine               Rust engine (default)
-#     pds-engine-go            Go engine (rollback)
+#     pds-engine               Rust engine
 #     sidecar/                 with node_modules vendored
 #   staging/share/applications/dev.christopher2k.protondrivesync.desktop
 #   staging/share/metainfo/dev.christopher2k.protondrivesync.metainfo.xml
@@ -60,13 +50,12 @@ fail() { echo "stage-nsh: $*" >&2; exit 1; }
 
 usage() { # [exit-code]
   echo "usage: $0 --package <dir> --sidecar <dir> --staging <dir> \\" >&2
-  echo "          --engine <bin> --engine-go <bin> [--version <version>]" >&2
-  echo "   or: PDS_ENGINE_RUST_BIN=<bin> $0 <nsh-package-dir> <engine-go-bin> <sidecar-dir> <staging-dir> [version]" >&2
+  echo "          --engine <bin> [--version <version>]" >&2
+  echo "   or: $0 <nsh-package-dir> <engine-bin> <sidecar-dir> <staging-dir> [version]" >&2
   exit "${1:-2}"
 }
 
 pkg_dir=""
-engine_go=""
 engine_rust=""
 sidecar_dir=""
 staging=""
@@ -78,7 +67,6 @@ if [ "$#" -gt 0 ] && [ "${1#--}" != "$1" ]; then
       --package) [ "$#" -ge 2 ] || usage; pkg_dir=$2; shift 2 ;;
       --sidecar) [ "$#" -ge 2 ] || usage; sidecar_dir=$2; shift 2 ;;
       --staging) [ "$#" -ge 2 ] || usage; staging=$2; shift 2 ;;
-      --engine-go) [ "$#" -ge 2 ] || usage; engine_go=$2; shift 2 ;;
       --engine) [ "$#" -ge 2 ] || usage; engine_rust=$2; shift 2 ;;
       --version) [ "$#" -ge 2 ] || usage; version=$2; shift 2 ;;
       -h|--help) usage 0 ;;
@@ -86,23 +74,18 @@ if [ "$#" -gt 0 ] && [ "${1#--}" != "$1" ]; then
     esac
   done
 else
-  # Legacy positional form; the Rust engine must come from the environment
-  # because the launcher now defaults to it.
+  # Legacy positional form.
   [ "$#" -ge 4 ] && [ "$#" -le 5 ] || usage
   pkg_dir=$1
-  engine_go=$2
+  engine_rust=$2
   sidecar_dir=$3
   staging=$4
   if [ "$#" -eq 5 ]; then
     version=$5
   fi
-  engine_rust=${PDS_ENGINE_RUST_BIN:-}
-  [ -n "$engine_rust" ] \
-    || fail "legacy positional form requires PDS_ENGINE_RUST_BIN=<pds-engine>; the packaged default is Rust and staging Go alone would produce a broken launcher"
 fi
 
 [ -n "$pkg_dir" ] || usage
-[ -n "$engine_go" ] || usage
 [ -n "$engine_rust" ] || usage
 [ -n "$sidecar_dir" ] || usage
 [ -n "$staging" ] || usage
@@ -116,7 +99,6 @@ fi
 [ -x "$pkg_dir/ProtonDriveSync" ] || fail "missing NSH runner: $pkg_dir/ProtonDriveSync"
 [ -d "$pkg_dir/nsh" ] || fail "missing NSH bundle directory: $pkg_dir/nsh"
 [ -x "$engine_rust" ] || fail "missing Rust engine binary: $engine_rust"
-[ -x "$engine_go" ] || fail "missing Go engine binary: $engine_go"
 [ -f "$sidecar_dir/package.json" ] || fail "missing sidecar package: $sidecar_dir/package.json"
 
 app_dir="$staging/lib/proton-drive-sync"
@@ -135,11 +117,8 @@ mkdir -p \
 install -m755 "$pkg_dir/ProtonDriveSync" "$app_dir/ProtonDriveSync"
 cp -a "$pkg_dir/nsh" "$app_dir/nsh"
 
-# Both engines are discovered as siblings of the runner. Rust is the
-# packaged default; Go stays beside it for the one-release rollback selected
-# with PDS_ENGINE_BIN.
+# The engine is discovered as a sibling of the runner.
 install -m755 "$engine_rust" "$app_dir/pds-engine"
-install -m755 "$engine_go" "$app_dir/pds-engine-go"
 cp -a "$sidecar_dir" "$app_dir/sidecar"
 # Local caches are never needed at runtime.
 rm -rf "$app_dir/sidecar/.cache" "$app_dir/sidecar/node_modules/.cache"

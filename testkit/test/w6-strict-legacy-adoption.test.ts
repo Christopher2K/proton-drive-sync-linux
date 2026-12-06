@@ -1,23 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import { compareObservations, runScenario, type ScenarioObservation } from "../src/scenario.ts";
 import { strictLegacyAdoptionScenario } from "../src/scenarios/w6-strict.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
-async function engines() {
-  return {
-    go: { label: "go", binary: await ensureReferenceGoEngine() },
-    rust: { label: "rust", binary: await ensureReferenceRustEngine() },
-  };
+async function rust() {
+  return { label: "rust", binary: await ensureReferenceRustEngine() };
 }
 
 function expectClean(observation: ScenarioObservation): void {
@@ -31,20 +25,20 @@ function expectClean(observation: ScenarioObservation): void {
 }
 
 /**
- * Legacy in-root adoption is strict: the scenario asserts on both engines that
- * exactly one `LayoutMigrated` arrives before `EngineStarted`, that the DB
- * physically moves to `roots/<key>/`, and that a Hello Snapshot projects
- * `lifecycle.layout_migrated = true`. The captured observation is then the
- * adoption Snapshot plus the DB/FS/sidecar surfaces, compared byte-for-byte.
+ * Legacy in-root adoption is strict: exactly one `LayoutMigrated` arrives
+ * before `EngineStarted`, the DB physically moves to `roots/<key>/`, and a
+ * Hello Snapshot projects `lifecycle.layout_migrated = true`. The captured
+ * observation is then the adoption Snapshot plus the DB/FS/sidecar surfaces,
+ * compared between two runs to prove the result is repeatable.
  */
 test("strict legacy adoption: LayoutMigrated precedes EngineStarted and Snapshot projects it", async () => {
-  const { go, rust } = await engines();
-  const goObservation = await runScenario(strictLegacyAdoptionScenario, go);
-  const rustObservation = await runScenario(strictLegacyAdoptionScenario, rust);
-  expectClean(goObservation);
-  expectClean(rustObservation);
+  const engine = await rust();
+  const first = await runScenario(strictLegacyAdoptionScenario, engine);
+  const second = await runScenario(strictLegacyAdoptionScenario, engine);
+  expectClean(first);
+  expectClean(second);
 
-  for (const observation of [goObservation, rustObservation]) {
+  for (const observation of [first, second]) {
     const snapshots = observation.socket.updates.filter((update) => update.update === "Snapshot");
     expect(snapshots).toHaveLength(1);
     const snapshot = snapshots[0];
@@ -74,8 +68,8 @@ test("strict legacy adoption: LayoutMigrated precedes EngineStarted and Snapshot
   }
 
   const comparison = compareObservations(
-    adoptionProjection(goObservation),
-    adoptionProjection(rustObservation),
+    adoptionProjection(first),
+    adoptionProjection(second),
   );
   if (!comparison.equal) {
     let index = 0;
@@ -88,8 +82,8 @@ test("strict legacy adoption: LayoutMigrated precedes EngineStarted and Snapshot
     }
     throw new Error(
       `strict legacy-adoption observation mismatch at byte ${index}:\n` +
-        `go:   ...${comparison.left.slice(Math.max(0, index - 200), index + 400)}\n` +
-        `rust: ...${comparison.right.slice(Math.max(0, index - 200), index + 400)}`,
+        `first:  ...${comparison.left.slice(Math.max(0, index - 200), index + 400)}\n` +
+        `second: ...${comparison.right.slice(Math.max(0, index - 200), index + 400)}`,
     );
   }
   expect(comparison.equal).toBe(true);
@@ -99,9 +93,9 @@ test("strict legacy adoption: LayoutMigrated precedes EngineStarted and Snapshot
  * Keep every non-socket surface plus commands/protocol errors. The exact
  * `Snapshot` payload's `seq` and whether a `status` section won the race
  * before the Hello response depend on pump scheduling, so the lifecycle and
- * Snapshot payload are asserted directly inside the scenario; the cross-engine
- * comparison here covers the adopted DB, filesystem, sidecar transcript,
- * commands, protocol errors, and cleanup.
+ * Snapshot payload are asserted directly inside the scenario; the repeatability
+ * comparison covers the adopted DB, filesystem, sidecar transcript, commands,
+ * protocol errors, and cleanup.
  */
 function adoptionProjection(observation: ScenarioObservation): ScenarioObservation {
   return {

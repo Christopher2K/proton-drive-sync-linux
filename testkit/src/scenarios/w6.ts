@@ -21,13 +21,12 @@ import type { IsolatedWorkspace } from "../workspace.ts";
 import { prepareFakeSidecar, releaseAuth, rootMounts } from "../drill.ts";
 
 /**
- * Wave 6 regression scenarios for the fix-before-default gate.
+ * Wave 6 regression scenarios for the default-engine gate.
  *
- * They cover the gaps left by the Go-only W3/W4 batteries:
+ * They cover:
  * - no-environment first-run metadata (default placeholder layout),
- * - physical mirror-layout parity (in-root `.pds` state),
- * - local edit/delete/rename while an upload is in flight,
- * - the same scenarios then run Go-vs-Rust through the differential tests.
+ * - the physical mirror layout (in-root `.pds` state),
+ * - local edit/delete/rename while an upload is in flight.
  */
 
 const MIRROR_ENV = "mirror" as const;
@@ -110,11 +109,9 @@ async function waitForSidecarRequest(
 
 /**
  * Wait for bootstrap/initial sync and watcher attachment before a mid-transfer
- * mutation. Go broadcasts `EngineStarted` before `eng.Run` finishes bootstrap in
- * mirror mode, so a write immediately after that event can be picked up by the
- * first-run local scan instead of the live watcher. `drive.events.start` is
- * emitted after initial sync in both engines; Go attaches its inotify watcher
- * right after it, so allow a beat for the watch before writing.
+ * mutation. `drive.events.start` is emitted after initial sync and the inotify
+ * watcher is attached right after it, so allow a beat for the watch before
+ * writing.
  */
 async function waitForWatcherReady(transcriptPath: string): Promise<void> {
   await waitForSidecarRequest(transcriptPath, "drive.events.start");
@@ -304,10 +301,10 @@ function prepare(
 }
 
 /**
- * First run without `PDS_SYNC_MODE`: both engines must resolve the new-root
- * default (placeholders), use the external state layout, and persist the same
- * metadata. FUSE is not required for this assertion; a host without a mount
- * records `MountUnavailable` and still shuts down cleanly.
+ * First run without `PDS_SYNC_MODE`: the engine must resolve the new-root
+ * default (placeholders), use the external state layout, and persist the
+ * expected metadata. FUSE is not required for this assertion; a host without a
+ * mount records `MountUnavailable` and still shuts down cleanly.
  */
 export const noEnvFirstRunScenario: ScenarioDefinition = {
   name: "w6-no-env-first-run-metadata",
@@ -404,7 +401,7 @@ export const midTransferEditScenario: ScenarioDefinition = {
     writeFileSync(join(workspace.root, "mid.txt"), "v2");
     // Let the watcher's 500 ms debounce flush while the transfer is held.
     // Releasing immediately races the completion ahead of the delete/edit
-    // batch (the Go regression tests hold for 1.2 s for the same reason).
+    // batch, so hold the gate for the same 1.2 s the runtime regression uses.
     await sleep(1_200);
     writeFileSync(workspace.file("upload-gate"), "go");
 
@@ -702,9 +699,9 @@ export const defaultModeFuseBatteryScenario: ScenarioDefinition = {
 };
 
 /**
- * One controlled Status payload for strict cross-engine comparison. After the
- * startup projection settles, the capture window starts at `SetCacheCap`, so
- * only the resulting Status (instance, seq, mode, cap, state) is observed.
+ * One controlled Status payload for strict observation. After the startup
+ * projection settles, the capture window starts at `SetCacheCap`, so only the
+ * resulting Status (instance, seq, mode, cap, state) is observed.
  */
 export const strictCapStatusScenario: ScenarioDefinition = {
   name: "w6-strict-cap-status",
@@ -732,9 +729,9 @@ export const strictCapStatusScenario: ScenarioDefinition = {
 };
 
 /**
- * One Activity payload for strict vocabulary parity. A symlink is skipped by
- * both engines; the legacy wire vocabulary is PascalCase (`Skipped`), which is
- * what the shell's filters and labels match against.
+ * One Activity payload for strict vocabulary. A symlink is skipped; the legacy
+ * wire vocabulary is PascalCase (`Skipped`), which is what the shell's filters
+ * and labels match against.
  */
 export const activityVocabularyScenario: ScenarioDefinition = {
   name: "w6-activity-vocabulary",

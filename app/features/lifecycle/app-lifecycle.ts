@@ -11,7 +11,7 @@ import {
 
 /** Native actions the window, tray, and quit path share. */
 export type LifecycleActions = {
-  /** Stops the Go engine (and its Node sidecar) before an explicit quit. */
+  /** Stops the Rust sync engine (and its Node sidecar) before an explicit quit. */
   stopEngine: () => Promise<void>;
 
   /** Pauses or resumes the current engine generation. */

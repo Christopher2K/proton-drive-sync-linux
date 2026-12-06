@@ -1,23 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import { runScenario, type ScenarioObservation } from "../src/scenario.ts";
 import { strictLocalUploadScenario } from "../src/scenarios/w6-strict.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
-async function engines() {
-  return {
-    go: { label: "go", binary: await ensureReferenceGoEngine() },
-    rust: { label: "rust", binary: await ensureReferenceRustEngine() },
-  };
+async function rust() {
+  return { label: "rust", binary: await ensureReferenceRustEngine() };
 }
 
 function rows(observation: ScenarioObservation, name: string): Record<string, unknown>[] {
@@ -32,15 +26,13 @@ function uploads(observation: ScenarioObservation): Record<string, unknown>[] {
 
 /**
  * A full-observation projection that keeps every payload and the order within
- * the two independent Go/Rust pump streams, but not their cross-stream
- * interleaving.
+ * the two independent pump streams, but not their cross-stream interleaving.
  *
- * Precise reason: the Activity pump and the Inbox/Status projection pumps are
- * separate schedulers in Go (the Rust runtime's own `mirror_startup_*` test
- * says the relative order of Status and Inbox is scheduler-dependent in Go).
+ * The Activity pump and the Inbox/Status projection pumps are separate
+ * schedulers, so the relative order of Status and Inbox is scheduler-dependent.
  * Observed drift is only `Activity:Uploaded` moving across `Inbox`/`Status`;
  * every update name, payload, sidecar request, DB row, FS entry, and cleanup
- * value must still match exactly.
+ * value must still match exactly across runs.
  */
 function pumpStreamProjection(observation: ScenarioObservation) {
   const { engine: _engine, socket, ...rest } = observation;
@@ -56,11 +48,11 @@ function pumpStreamProjection(observation: ScenarioObservation) {
 }
 
 test("strict local upload: deterministic payloads and per-stream order (mtime pinned)", async () => {
-  const { go, rust } = await engines();
-  const goObservation = await runScenario(strictLocalUploadScenario, go);
-  const rustObservation = await runScenario(strictLocalUploadScenario, rust);
+  const engine = await rust();
+  const first = await runScenario(strictLocalUploadScenario, engine);
+  const second = await runScenario(strictLocalUploadScenario, engine);
 
-  for (const observation of [goObservation, rustObservation]) {
+  for (const observation of [first, second]) {
     expect(observation.socket.protocolErrors).toEqual([]);
     expect(observation.cleanup).toEqual({
       workspaceRemoved: true,
@@ -99,5 +91,5 @@ test("strict local upload: deterministic payloads and per-stream order (mtime pi
     ]);
   }
 
-  expect(pumpStreamProjection(rustObservation)).toEqual(pumpStreamProjection(goObservation));
+  expect(pumpStreamProjection(second)).toEqual(pumpStreamProjection(first));
 }, 180_000);

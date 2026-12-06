@@ -1,3 +1,7 @@
+> **Historical record (pre-NSH M1, Rust CLI removed).** This runbook used the
+> old `target/debug/pds` CLI and the removed Rust workspace. It is retained for
+> migration history only; current instructions are in `README.md`.
+
 # M1 live end-to-end test (scratch Proton account)
 
 **Prereq:** a throwaway Proton account containing a few small test files/folders in Drive

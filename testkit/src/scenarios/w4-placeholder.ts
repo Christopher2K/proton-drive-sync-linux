@@ -18,11 +18,10 @@ import {
 import type { EngineSocket, WireUpdate } from "../socket.ts";
 
 /**
- * Wave 4 placeholder differential scenarios.
+ * Wave 4 placeholder regression scenarios.
  *
- * These exercise the surfaces the Rust `engine/{placeholder,write_through,
- * store_drain}.rs` modules port, through the real Go reference engine and its
- * FUSE mount:
+ * These exercise the Rust `engine/{placeholder,write_through,store_drain}.rs`
+ * surfaces through the real FUSE mount:
  *
  * - on-demand hydration of a remote placeholder (an empty remote file, because
  *   the fake sidecar completes transfers but writes no bytes),
@@ -32,9 +31,8 @@ import type { EngineSocket, WireUpdate } from "../socket.ts";
  * - mirror→placeholders layout conversion adopting an untracked root file into
  *   the backing cache as a pending upload.
  *
- * They are Linux + FUSE only. When the host probe reports `MountUnavailable`
- * the scenario returns after a clean shutdown; the differential gate reruns it
- * on a machine with a working mount instead of asserting a degraded session.
+ * They are Linux + FUSE only. A host without a working mount fails loudly via
+ * `requireRealFuse` instead of asserting a degraded session.
  */
 
 const PLACEHOLDER_ENV = { PDS_SYNC_MODE: "placeholders" } as const;
@@ -331,10 +329,10 @@ export const placeholderHydrateWriteCapScenario: ScenarioDefinition = {
 
       // Live cap change: 0 evicts synced, closed, unpinned hydrated content.
       // A write-through-created file is served from the backing dir but the
-      // Go store's hydration LRU only learns about opened paths, so the pass
+      // store's hydration LRU only learns about opened paths, so the pass
       // reclaims the opened/revised placeholder and leaves that newest backing
-      // file until it is next opened. The scenario asserts the Go surface:
-      // the cap applies live and the LRU-visible placeholder is dehydrated.
+      // file until it is next opened. The scenario asserts that surface: the
+      // cap applies live and the LRU-visible placeholder is dehydrated.
       socket.send({ cmd: "SetCacheCap", cap: 0 });
       const deadline = Date.now() + 30_000;
       for (;;) {

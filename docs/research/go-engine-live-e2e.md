@@ -1,3 +1,8 @@
+> **Historical record (removed in R8, 2026-12-06).** This is a runbook for the
+> former Go engine (`pds-engine-go`). R8 deleted `engine-go/` and all Go
+> build/test/rollback paths. Do not run these commands; the document is kept for
+> migration history only.
+
 # Go engine live-account E2E (M1-rig runbook)
 
 First run of the Go engine (`pds-engine-go`) against a **real** Proton Drive

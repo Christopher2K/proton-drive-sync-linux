@@ -1,3 +1,8 @@
+> **Historical research (MyGo removed in R8, 2026-12-06).** This audit evaluated a
+> MyGo rewrite. MyGo was built, then replaced by the NSH shell, and R8 removed
+> the MyGo shell and all Go paths. The document is retained for design history;
+> it is not a current plan or supported stack.
+
 # Migration feasibility audit: MyGo (https://mygo.egoist.dev)
 
 **Date:** 2026-11-05  

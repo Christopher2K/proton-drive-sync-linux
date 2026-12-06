@@ -3,17 +3,15 @@
 #
 # Needs no Proton account, browser, display, or kernel FUSE mount. It checks:
 #
-#   1. both engines are present, distinct, and answer --help;
+#   1. the engine is present and answers --help;
 #   2. the packaged launcher defaults PDS_ENGINE_BIN to the Rust sibling and
-#      forwards explicit PDS_ENGINE_BIN/PDS_SIDECAR_DIR overrides — both the
-#      explicit Go rollback and an explicit Rust override;
-#   3. each staged engine starts against an isolated root, serves the control
+#      forwards explicit PDS_ENGINE_BIN/PDS_SIDECAR_DIR overrides;
+#   3. the staged engine starts against an isolated root, serves the control
 #      socket, answers Hello with a Snapshot, and exits cleanly on Shutdown.
 #
-# The Go engine runs its protocol stub when the sidecar command is missing.
 # The Rust engine requires a live sidecar, so a tiny scripted JSON-RPC stub is
-# generated in the temporary directory (auth.status -> logged out). Neither
-# engine contacts Proton in this smoke.
+# generated in the temporary directory (auth.status -> logged out). The engine
+# contacts no Proton service in this smoke.
 #
 # Usage: packaging/linux/smoke-staging.sh <staging-dir>
 set -euo pipefail
@@ -28,11 +26,9 @@ fi
 staging=$1
 app_dir="$staging/lib/proton-drive-sync"
 launcher="$staging/bin/proton-drive-sync"
-engine_go="$app_dir/pds-engine-go"
 engine_rust="$app_dir/pds-engine"
 
 [ -x "$launcher" ] || fail "missing launcher: $launcher"
-[ -x "$engine_go" ] || fail "missing Go engine: $engine_go"
 [ -x "$engine_rust" ] || fail "missing Rust engine: $engine_rust"
 command -v python3 >/dev/null 2>&1 \
   || fail "python3 is required for the socket/engine smoke"
@@ -44,15 +40,10 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. independent executable and --help checks -----------------------------
-[ -x "$engine_go" ] || fail "Go engine is not executable: $engine_go"
-"$engine_go" --help >/dev/null 2>&1 || fail "Go engine --help failed"
 [ -x "$engine_rust" ] || fail "Rust engine is not executable: $engine_rust"
 "$engine_rust" --help >/dev/null 2>&1 || fail "Rust engine --help failed"
-if cmp -s "$engine_go" "$engine_rust"; then
-  fail "the staged Go and Rust engines are the same file"
-fi
 
-# --- 2. launcher default, explicit rollback, and explicit selection ---------
+# --- 2. launcher default and explicit overrides -----------------------------
 prefix="$tmp/prefix"
 mkdir -p "$prefix/bin" "$prefix/lib/proton-drive-sync"
 install -m755 "$launcher" "$prefix/bin/proton-drive-sync"
@@ -82,24 +73,17 @@ expect_contains "launcher default sidecar" "$default_out" \
   "SIDECAR=$prefix/lib/proton-drive-sync/sidecar"
 expect_contains "launcher forwards arguments" "$default_out" "ARGS=--smoke-arg"
 
-# Rollback drill: an explicit PDS_ENGINE_BIN pointing back at Go must win.
-go_override_out="$(
-  env -u PDS_SIDECAR_DIR -u PDS_AUTOSTART_EXE \
-    PDS_ENGINE_BIN="$prefix/lib/proton-drive-sync/pds-engine-go" \
-    "$prefix/bin/proton-drive-sync"
-)"
-expect_contains "launcher honors the explicit Go rollback override" \
-  "$go_override_out" "ENGINE=$prefix/lib/proton-drive-sync/pds-engine-go"
-
-# Explicit Rust override must still beat the launcher's Rust default (for
-# example a caller pointing at a different Rust build).
+# Explicit override must beat the launcher's default, e.g. a caller pointing
+# at a different custom Rust build.
+custom_engine="$prefix/custom-pds-engine"
+install -m755 "$engine_rust" "$custom_engine"
 rust_out="$(
   env -u PDS_SIDECAR_DIR -u PDS_AUTOSTART_EXE \
-    PDS_ENGINE_BIN="$prefix/lib/proton-drive-sync/pds-engine" \
+    PDS_ENGINE_BIN="$custom_engine" \
     "$prefix/bin/proton-drive-sync"
 )"
-expect_contains "launcher honors the explicit Rust PDS_ENGINE_BIN override" "$rust_out" \
-  "ENGINE=$prefix/lib/proton-drive-sync/pds-engine"
+expect_contains "launcher honors the explicit PDS_ENGINE_BIN override" "$rust_out" \
+  "ENGINE=$custom_engine"
 
 sidecar_out="$(
   env -u PDS_ENGINE_BIN -u PDS_AUTOSTART_EXE \
@@ -230,9 +214,7 @@ run_engine() { # <label> <binary> <sidecar-cmd>
   [ ! -e "$sock" ] || fail "$label engine left its control socket behind"
 }
 
-# The Go engine falls back to its protocol-identical stub when the sidecar is
-# unavailable; the Rust engine needs the explicit stub above.
-run_engine go "$engine_go" "$tmp/missing-sidecar"
+# The Rust engine needs the explicit JSON-RPC stub above.
 run_engine rust "$engine_rust" "python3 $fake_sidecar"
 
-echo "smoke-staging: launcher default (Rust), explicit Go rollback, explicit Rust override, and both engines are valid"
+echo "smoke-staging: launcher default, explicit PDS_ENGINE_BIN override, and the Rust engine are valid"

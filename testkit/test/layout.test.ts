@@ -15,7 +15,7 @@ const FIXTURE = join(REPO_ROOT, "testkit", "fixtures", "root-key", "vectors.json
 
 type Fixture = { vectors: { path: string; key: string }[] };
 
-test("root key matches the shared Rust/Go fixture", () => {
+test("root key matches the shared fixture", () => {
   const fixture = JSON.parse(readFileSync(FIXTURE, "utf8")) as Fixture;
   for (const vector of fixture.vectors) {
     expect(rootKey(vector.path), `root key for ${JSON.stringify(vector.path)}`).toBe(vector.key);

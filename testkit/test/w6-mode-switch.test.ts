@@ -1,16 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
 import { requireRealFuse } from "../src/fuse.ts";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import { runScenario, type ScenarioObservation } from "../src/scenario.ts";
 import { placeholderToMirrorSetModeScenario } from "../src/scenarios/w6-mode-switch.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
@@ -28,10 +25,7 @@ function expectClean(observation: ScenarioObservation): void {
   });
 }
 
-function expectPostSwitchState(
-  observation: ScenarioObservation,
-  options: { expectSkip: boolean },
-): void {
+function expectPostSwitchState(observation: ScenarioObservation): void {
   const meta = new Map(
     (table(observation, "meta")?.rows ?? []).map((row) => [
       String(row.key),
@@ -56,28 +50,9 @@ function expectPostSwitchState(
       update.kind === "Skipped" &&
       String(update.path).length > 255,
   );
-  if (options.expectSkip) {
-    // The Rust fix surfaces a permanent path rejection that Go's stat-based
-    // `remoteFilesNeedingDownload` silently drops (ENAMETOOLONG is not
-    // `IsNotExist`). The skip must be reported once and never retried.
-    expect(skipped).toBe(true);
-  }
+  // A permanent path rejection must be reported once and never retried.
+  expect(skipped).toBe(true);
 }
-
-test(
-  "Go reference: placeholders to mirror SetMode retries, skips, and does not re-enumerate",
-  async () => {
-    requireRealFuse();
-    const binary = await ensureReferenceGoEngine();
-    const observation = await runScenario(placeholderToMirrorSetModeScenario, {
-      label: "go",
-      binary,
-    });
-    expectClean(observation);
-    expectPostSwitchState(observation, { expectSkip: false });
-  },
-  300_000,
-);
 
 test(
   "Rust live: placeholders to mirror SetMode retries, skips, and does not re-enumerate",
@@ -89,7 +64,7 @@ test(
       binary,
     });
     expectClean(observation);
-    expectPostSwitchState(observation, { expectSkip: true });
+    expectPostSwitchState(observation);
   },
   300_000,
 );

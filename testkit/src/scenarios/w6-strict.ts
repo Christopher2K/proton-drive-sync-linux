@@ -23,19 +23,17 @@ import type { IsolatedWorkspace } from "../workspace.ts";
  * Deterministic strict-observation scenarios for the W6 gate.
  *
  * These deliberately keep their whole capture window (no `resetCapture`) so
- * the socket payloads, not just the final DB/FS state, participate in
- * `compareObservations`. Fixtures are pinned where the runtime would otherwise
+ * the socket payloads, not just the final DB/FS state, participate in the
+ * strict assertions. Fixtures are pinned where the runtime would otherwise
  * inject wall-clock values (local file mtimes), and both engine-internal
  * directories are created up front so startup reserved-name reporting is
- * deterministic instead of depending on which engine materializes the backing
- * dir first.
+ * deterministic instead of depending on which directory is materialized first.
  *
- * The local-upload window is intentionally **not** compared with a single
- * global order: Go's Activity pump and the Inbox/Status projection pumps are
+ * The local-upload window is intentionally **not** asserted with a single
+ * global order: the Activity pump and the Inbox/Status projection pumps are
  * independent schedulers, so the relative position of `Activity` versus
- * `Inbox`/`Status` is not stable (the same caveat the Rust runtime's own unit
- * test records). `w6-strict-local.test.ts` compares the two streams
- * separately, preserving order inside each stream and all payloads.
+ * `Inbox`/`Status` is not stable. `w6-strict-local.test.ts` asserts the two
+ * streams separately, preserving order inside each stream and all payloads.
  */
 
 const MIRROR_ENV = "mirror" as const;
@@ -158,11 +156,9 @@ async function waitStarted(socket: EngineSocket): Promise<void> {
 }
 
 /**
- * Pre-create both engine-internal directories. Go's layout conversion
- * materializes `.pds-vfs-backing` even for a plain mirror root while Rust does
- * not, so an unprimed root would report a different number of reserved-name
- * skips. Creating both makes the reserved-name behavior, not incidental dir
- * creation, the strict subject.
+ * Pre-create both engine-internal directories so startup reserved-name
+ * reporting is deterministic instead of depending on which directory the
+ * runtime materializes during layout conversion.
  */
 function primeInternalDirs(workspace: IsolatedWorkspace): void {
   mkdirSync(join(workspace.root, ".pds"), { recursive: true });
@@ -176,11 +172,11 @@ function writeFixedMtime(path: string, content: string, mtime: number): void {
 }
 
 /**
- * First launch without `PDS_SYNC_MODE`. Both engines must resolve the
+ * First launch without `PDS_SYNC_MODE`. The engine must resolve the
  * placeholder default and use the external state layout. This window has no
  * local writes; lifecycle order and every projection payload are deterministic,
- * while independent Activity/Inbox/Status pumps are compared per stream. A host
- * without FUSE reports the same MountUnavailable notice on both engines.
+ * while independent Activity/Inbox/Status pumps are asserted per stream. A host
+ * without FUSE reports a MountUnavailable notice.
  */
 export const strictFirstRunStartupScenario: ScenarioDefinition = {
   name: "w6-strict-first-run-startup",
@@ -402,11 +398,11 @@ function seedLegacyMirrorDb(workspace: IsolatedWorkspace): void {
 }
 
 /**
- * Legacy in-root DB adoption. Both engines must adopt it into the external
+ * Legacy in-root DB adoption. The engine must adopt it into the external
  * `roots/<key>/` layout, emit `LayoutMigrated` before `EngineStarted`, and
  * project `lifecycle.layout_migrated = true` in a Hello Snapshot. The capture
  * window is reset to the adoption Snapshot so the periodic Status pump cannot
- * make the strict comparison timing-dependent; the lifecycle ordering is
+ * make the strict assertion timing-dependent; the lifecycle ordering is
  * asserted explicitly before the reset.
  */
 export const strictLegacyAdoptionScenario: ScenarioDefinition = {

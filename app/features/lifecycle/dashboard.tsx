@@ -37,7 +37,7 @@ export type SavedSyncFolder = {
 
 /** The native pieces the four-page dashboard acts through. */
 export type DashboardDependencies = {
-  /** The generation-checked Go engine bridge. */
+  /** The generation-checked native engine bridge. */
   engine: EngineBridge;
 
   /** Linux autostart and FUSE-aware folder opening. */

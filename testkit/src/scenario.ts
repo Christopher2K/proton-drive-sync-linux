@@ -191,7 +191,7 @@ export async function writeObservationFile(
   await writeFile(path, `${JSON.stringify(observation, null, 2)}\n`);
 }
 
-/** Stable fingerprint for differential comparison; strips the engine label. */
+/** Stable fingerprint for repeatability comparison; strips the engine label. */
 export function observationFingerprint(observation: ScenarioObservation): string {
   const { engine: _engine, ...rest } = observation;
   return stableStringify(rest);
@@ -210,22 +210,4 @@ export function compareObservations(
   const leftFingerprint = observationFingerprint(left);
   const rightFingerprint = observationFingerprint(right);
   return { equal: leftFingerprint === rightFingerprint, left: leftFingerprint, right: rightFingerprint };
-}
-
-/**
- * Run a scenario against several engines sequentially and compare normalized
- * observations. This is the seam the Rust engine will plug into.
- */
-export async function runDifferentialScenario(
-  scenario: ScenarioDefinition,
-  engines: EngineCommand[],
-): Promise<{ observations: ScenarioObservation[]; comparison: ObservationComparison }> {
-  const observations: ScenarioObservation[] = [];
-  for (const engine of engines) {
-    observations.push(await runScenario(scenario, engine));
-  }
-  return {
-    observations,
-    comparison: compareObservations(observations[0], observations[observations.length - 1]),
-  };
 }

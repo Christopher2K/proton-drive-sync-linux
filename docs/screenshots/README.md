@@ -10,11 +10,11 @@ uses the NSH images below; keep the filenames stable so those links don't break.
 | `nsh-shell-login-runtime.png` | Sign-in screen (no Proton session). |
 | `nsh-shell-overview-runtime.png` | Overview: status, counters, attention items, recent activity. |
 
-## Historical: MyGo rollback shell
+## Historical: MyGo rollback shell (removed in R8)
 
-These are from the frozen MyGo rollback shell. They are **not** the current UI
-and must not be presented as current. They stay in the tree for history while
-`mygo-shell/` remains the one-release rollback path.
+These are from the former MyGo shell, which R8 removed together with the Go
+engine and every rollback path. They are **not** the current UI and must not be
+presented as current. They stay only as historical design records.
 
 | File | What it shows |
 |---|---|
@@ -28,10 +28,10 @@ and must not be presented as current. They stay in the tree for history while
 ## How the NSH shots were made
 
 Captured from the **packaged NSH release tree** (the staged
-`lib/proton-drive-sync` runner + `nsh/` bundle + Go engine + vendored sidecar)
-through its production entry point. The Login shot is the real login surface
-with no Proton session. The Overview shot ran against an isolated fake UI
-engine with demo account data (`demo@example.com`, demo counters) so no live
+`lib/proton-drive-sync` runner + `nsh/` bundle + Rust `pds-engine` + vendored
+sidecar) through its production entry point. The Login shot is the real login
+surface with no Proton session. The Overview shot ran against an isolated fake
+UI engine with demo account data (`demo@example.com`, demo counters) so no live
 Proton account or real sync was involved. These are production-entry smoke
 shots, not component-test snapshots.
 

@@ -9,18 +9,16 @@
 #   1. Verifies a clean tree on `main`, in sync with `origin/main`.
 #   2. Computes the next version and rewrites every version site
 #      (sidecar package.json — the source of truth — plus the Proton
-#      compliance APP_VERSION string in sidecar/src/config.ts, the MyGo
-#      rollback shell version and fallback, the Nix derivations, the NSH
-#      app version/build, nsh.lock, and both Rust crates + lockfiles
-#      (pds-native and engine-rs).
+#      compliance APP_VERSION string in sidecar/src/config.ts, the Nix
+#      derivations, the NSH app version/build, nsh.lock, and both Rust
+#      crates + lockfiles (pds-native and engine-rs).
 #   3. Regenerates CHANGELOG.md with git-cliff from conventional commits.
 #   4. Commits `chore(release: vX.Y.Z)` on `release/vX.Y.Z`, pushes the branch
 #      and opens the PR (squash-merge it like any other change).
 #   5. After the merge, .github/workflows/tag-release.yml sees the new
 #      product version on main, tags `vX.Y.Z` and dispatches the release
-#      build (.github/workflows/release.yml: NSH app + Rust default and Go
-#      rollback engines + vendored sidecar, tarball, .deb, .rpm, GitHub
-#      Release).
+#      build (.github/workflows/release.yml: NSH app + Rust engine +
+#      vendored sidecar, tarball, .deb, .rpm, GitHub Release).
 #
 # Requires: git, git-cliff, gh, python3 (all in devenv; gh must be
 # authenticated — `gh auth status`). Without gh the branch is still pushed
@@ -79,16 +77,12 @@ rewrite sidecar/package.json "s/\"version\": \"$version\"/\"version\": \"$next\"
 rewrite sidecar/src/config.ts \
   "s|external-drive-proton_drive_sync@$version-alpha|external-drive-proton_drive_sync@$next-alpha|"
 
-# 3. MyGo shell metadata and the fallback shown when metadata is unavailable.
-rewrite mygo-shell/mygo.json "s/\"version\": \"$version\"/\"version\": \"$next\"/"
-rewrite mygo-shell/version.go "s/return \"$version\"/return \"$next\"/"
-
-# 4. Nix derivations.
+# 3. Nix derivations.
 rewrite nix/package.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 rewrite nix/sidecar.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 rewrite nix/engine-rs.nix "s/^  version = \"$version\"/  version = \"$next\"/"
 
-# 5. NSH app metadata. `build` must increase monotonically for app stores,
+# 4. NSH app metadata. `build` must increase monotonically for app stores,
 #    so bump it alongside the product version. The NSH toolchain pin
 #    ("nsh": "=0.7.2") is deliberately not touched here.
 nsh_build="$(sed -n 's/^  "build": \([0-9][0-9]*\),$/\1/p' nsh.json | head -n1)"
@@ -97,9 +91,9 @@ next_build="$((nsh_build + 1))"
 rewrite nsh.json "s/\"version\": \"$version\"/\"version\": \"$next\"/"
 rewrite nsh.json "s/\"build\": $nsh_build/\"build\": $next_build/"
 
-# 6. The Rust crates and their lockfiles: the pds-native adapter and the
-#    staged pds-engine. nsh.lock records the resolved local nshm version, so
-#    bump its package entry too.
+# 5. The Rust crates and their lockfiles: the pds-native adapter and the
+#    pds-engine. nsh.lock records the resolved local nshm version, so bump its
+#    package entry too.
 rewrite ext/pds-native/Cargo.toml "s/^version = \"$version\"/version = \"$next\"/"
 rewrite engine-rs/Cargo.toml "s/^version = \"$version\"/version = \"$next\"/"
 rewrite nsh.lock "s/\"version\": \"$version\"/\"version\": \"$next\"/"
@@ -129,7 +123,7 @@ for path, name in (
         handle.write(updated)
 PY
 
-# 7. Verify nothing drifted, then generate the changelog. The release commit
+# 6. Verify nothing drifted, then generate the changelog. The release commit
 #    is not tagged yet, so label the unreleased section with the new tag.
 #    --prepend (not -o) is required: `-o` truncates the file and `--unreleased`
 #    only renders commits since the last tag, so every earlier release section
@@ -148,7 +142,6 @@ fi
 # --- commit on a release branch ----------------------------------------------
 git switch -c "$release_branch"
 git add sidecar/package.json sidecar/src/config.ts \
-  mygo-shell/mygo.json mygo-shell/version.go \
   nix/package.nix nix/sidecar.nix nix/engine-rs.nix \
   nsh.json nsh.lock ext/pds-native/Cargo.toml ext/pds-native/Cargo.lock \
   engine-rs/Cargo.toml engine-rs/Cargo.lock \

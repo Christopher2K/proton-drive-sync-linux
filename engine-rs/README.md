@@ -1,11 +1,11 @@
 # pds-engine
 
 Standalone Rust sync engine for Proton Drive Sync (`engine-rs/`, binary
-`pds-engine`). It implements the same child-process and JSON-line control-socket
-contract as the Go engine (`engine-go/`, binary `pds-engine-go`) and owns
-synchronization, SQLite state, FUSE, and the Node sidecar. `app/` and
-`ext/pds-native/` remain the UI and transport/supervision boundary; the Node
-sidecar remains the only Proton transport.
+`pds-engine`). It implements the established child-process and JSON-line
+control-socket contract, and owns synchronization, SQLite state, FUSE, and the
+Node sidecar. `app/` and `ext/pds-native/` remain the UI and
+transport/supervision boundary; the Node sidecar remains the only Proton
+transport. R8 removed the former Go implementation; this is the only engine.
 
 ```text
 NSH TSX (`app/`)
@@ -19,23 +19,26 @@ Node + official Proton SDK sidecar (`sidecar/`, unchanged)
 
 ## Status
 
-The Rust engine is **feature-complete and independently code-accepted**. It has
-passed the required 83-test testkit battery: differential scenarios against Go,
-strict wire/Activity/startup parity, real-kernel FUSE, and bidirectional
-placeholder rollback. The aggregate `devenv test` run is green.
+The Rust engine is **feature-complete and independently code-accepted**. R7's
+required 83-test testkit battery passed: differential scenarios against the
+former Go engine, strict wire/Activity/startup parity, real-kernel FUSE, and
+bidirectional placeholder rollback. The aggregate `devenv test` run is green.
+After R8 the testkit keeps the Rust protocol/state/FUSE/rollback coverage; the
+cross-engine differential cases are historical.
 
-Release acceptance is recorded. **This crate is the packaged default**: the
-R7 flip is applied in the working tree, while `pds-engine-go` stays staged for
-one release as the explicit rollback. R7 evidence covers the independent code
-review, the 83-test battery, clean Ubuntu 24.04 package and installed-app
-acceptance, authenticated scratch-account upload/trash/sign-out, and packaged
-bidirectional rollback. The R8 removal of MyGo/Go and the rollback windows are
-still pending; nothing here is production-ready or a release announcement until
-the actual tagged release passes acceptance.
+R8 (2026-12-06) removed the Go engine, the MyGo shell, and every Go
+toolchain/build/test/package/rollback path. **This crate is the only engine.**
+R7 evidence remains the independent code review, the testkit battery, clean
+Ubuntu 24.04 package and installed-app acceptance, authenticated scratch-account
+upload/trash/sign-out, and packaged bidirectional rollback. Nothing here is
+production-ready or a release announcement until the actual tagged release
+passes acceptance.
 
 ## Behavior and compatibility
 
-The Rust engine is a drop-in process implementation, not a new sync model:
+The engine preserves the established process implementation, not a new sync
+model. The compatibility surface below is kept for existing roots, clients, and
+tests; the former Go engine is historical:
 
 - Same control commands (`Hello`, `StartLogin`, `Pause`, `Resume`, `SignOut`,
   `SetCacheCap`, `SetMode`, `Shutdown`) and the same legacy updates plus
@@ -56,7 +59,7 @@ recovery, remote events and cursor, retries/backoff/rate limits, trash and
 guard, conflicts and renames, placeholders and hydration, pins and LRU
 eviction, write-through and revision writes, POSIX open-handle semantics,
 `statvfs`, special-file refusal, and mode conversion. FUSE uses `fuser` and the
-same mount ordering as Go: preflight, probe, layout preparation, bootstrap and
+established mount ordering: preflight, probe, layout preparation, bootstrap and
 watcher readiness, then the real mount.
 
 A process-lifetime advisory per-root lock rejects a second engine that shares a
@@ -97,29 +100,28 @@ The central differential/release harness lives in `testkit/`:
 bun test testkit/test
 ```
 
-It builds or reuses both engines, runs the same isolated scenarios against
-them, and checks normalized socket/SQLite/filesystem/sidecar observations,
-strict payload parity, real-FUSE placeholders, and cross-engine rollback. Do not
+It builds or reuses the Rust engine, runs the isolated scenarios, and checks
+normalized socket/SQLite/filesystem/sidecar observations, strict payload
+parity, real-FUSE placeholders, and rollback. Cross-engine differential cases
+against the removed Go engine are retained as historical coverage only. Do not
 run timing-sensitive batteries on a virtiofs share.
 
-## Run and select
+## Run
 
-`PDS_ENGINE_BIN` selects the implementation; there is no UI toggle:
+`PDS_ENGINE_BIN` is a binary-path override; there is no second implementation to
+select:
 
 ```sh
 # Direct invocation (the adapter supplies --root/--socket in normal use)
 engine-rs/target/release/pds-engine \
   --root "$HOME/ProtonDrive" \
-  --socket "${XDG_RUNTIME_DIR:-/tmp}/pds-engine-go.sock"
+  --socket "${XDG_RUNTIME_DIR:-/tmp}/pds-engine.sock"
 
-# Select Rust in a development run
+# Select an explicit development binary
 PDS_ENGINE_BIN="$PWD/engine-rs/target/release/pds-engine" nsh run .
 
-# Use the packaged default (Rust)
+# Use the packaged launcher (the only engine)
 proton-drive-sync
-
-# One-release Go rollback from the packaged tree
-PDS_ENGINE_BIN=/usr/lib/proton-drive-sync/pds-engine-go proton-drive-sync
 ```
 
 CLI: `--root <PATH>`, `--socket <PATH>`, `--sidecar-cmd <COMMAND>`,
@@ -127,28 +129,26 @@ CLI: `--root <PATH>`, `--socket <PATH>`, `--sidecar-cmd <COMMAND>`,
 `PDS_SYNC_MODE`, `PDS_CACHE_CAP`, and the sidecar environment variables keep
 their existing precedence.
 
-When `PDS_ENGINE_BIN` is unset, `pds-native` discovery prefers `pds-engine`
-over `pds-engine-go` in development build directories. The **packaged launcher
-sets `PDS_ENGINE_BIN` to `pds-engine`**, so a package defaults to Rust for this
-release; roll back to Go by overriding that variable with the sibling
-`pds-engine-go`.
+When `PDS_ENGINE_BIN` is unset, `pds-native` discovery looks for the Rust
+`pds-engine` in development build directories. The **packaged launcher sets
+`PDS_ENGINE_BIN` to the single packaged `pds-engine`**; no Go binary or rollback
+path exists after R8.
 
-## Known non-blocking differences from Go
+## Historical: R6/R7 differences from the removed Go engine
 
-These are recorded rather than hidden. They do not block code acceptance and
-are outside the rollback no-download/DB-drift assertions:
+These are recorded rather than hidden, and no longer describe a selectable
+implementation:
 
 - **Overlong remote paths:** Rust reports one `Skipped` Activity entry and
-  never transfers the path. Go's stat-based `remoteFilesNeedingDownload`
-  silently drops `ENAMETOOLONG` (it is not `IsNotExist`), so Go leaves the node
-  `synced` without that Activity entry.
+  never transfers the path. The former Go engine's stat-based
+  `remoteFilesNeedingDownload` silently dropped `ENAMETOOLONG` (it is not
+  `IsNotExist`), leaving the node `synced` without that Activity entry.
 - **Plain-read mode persistence:** reading a hydrated placeholder after resume
-  makes Go persist `nodes.mode` from the backing file; Rust leaves the column
-  `NULL`. Rollback drills deliberately do not read after resume.
-- **In-root backing directory:** in plain mirror mode Go materializes the
-  in-root `.pds-vfs-backing` directory; Rust does not. The strict reserved-name
-  checks pre-create both internal directories so this incidental difference is
-  not mistaken for protocol drift.
+  made the former Go engine persist `nodes.mode` from the backing file; Rust
+  leaves the column `NULL`.
+- **In-root backing directory:** in plain mirror mode the former Go engine
+  materialized the in-root `.pds-vfs-backing` directory; Rust does not. The
+  strict reserved-name checks pre-create both internal directories.
 - **Projection scheduling:** Activity and Inbox/Status come from independent
   pumps, so their relative order can differ. Strict startup tests compare those
   streams separately while asserting every payload, per-stream order, sidecar

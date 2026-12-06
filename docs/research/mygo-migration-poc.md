@@ -1,3 +1,8 @@
+> **Historical record (MyGo removed in R8, 2026-12-06).** This proof-of-concept
+> describes the former `mygo-shell/` and its Go workflows. The shell was replaced
+> by NSH and then removed in R8. Do not run these instructions; they are kept for
+> design history only.
+
 # MyGo migration Phase 1 proof-of-concept
 
 **Goal:** verify that a MyGo-native UI shell can launch and control the existing

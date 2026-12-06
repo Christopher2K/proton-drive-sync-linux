@@ -11,8 +11,8 @@ let
   # Everything the Linux desktop app needs. Kept behind stdenv.isLinux so
   # the environment still evaluates on the macOS host (which is not a build
   # target anymore — see AGENT.md). The NSH runner links GTK4 and loads
-  # WebKitGTK at runtime; the Go engine uses go-fuse (pure Go, FUSE via
-  # `/dev/fuse` + `fusermount3` at runtime).
+  # WebKitGTK at runtime; the Rust engine uses FUSE via `/dev/fuse` +
+  # `fusermount3` at runtime.
   linuxPackages = with pkgs; [
     alsa-lib
     dbus
@@ -42,9 +42,9 @@ let
 in
 {
   # The NSH app under `app/` uses the pinned NSH 0.7.2 toolchain
-  # (nix/nsh.nix), Bun for its local Biome dependency, and Rust for the thin
-  # native adapter in `ext/pds-native`. MyGo remains the production rollback
-  # shell for one release.
+  # (nix/nsh.nix), Bun for its local Biome dependency, and Rust for both the
+  # thin native adapter in `ext/pds-native` and the sync engine in
+  # `engine-rs`.
 
   languages.rust = {
     enable = true;
@@ -54,9 +54,6 @@ in
     with pkgs;
     [
       git
-      # Go toolchain for engine-go (module declares go 1.26). Pinned minor
-      # so devenv and CI use the same compiler with no GOTOOLCHAIN download.
-      go_1_27
       # Release/CI tooling: git-cliff generates CHANGELOG.md from conventional
       # commits (scripts/release.sh); actionlint + shellcheck validate the
       # workflows and release scripts; gh opens the release PR.
@@ -74,8 +71,8 @@ in
 
   env = {
     SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-    # The NSH runner loads GTK4/WebKitGTK and the Go engine's FUSE support at
-    # runtime. NixOS does not expose those .so files on the default loader
+    # The NSH runner loads GTK4/WebKitGTK and the Rust engine's FUSE support
+    # at runtime. NixOS does not expose those .so files on the default loader
     # path, so make the full runtime library set visible via LD_LIBRARY_PATH.
     LD_LIBRARY_PATH = lib.makeLibraryPath (linuxPackages ++ nshRuntime);
   }
@@ -85,16 +82,10 @@ in
   };
 
   enterShell = ''
-    echo "proton-drive-sync devenv (node $(node --version), go $(go version | cut -d' ' -f3), nsh $(nsh --version | cut -d' ' -f2))"
+    echo "proton-drive-sync devenv (node $(node --version), nsh $(nsh --version | cut -d' ' -f2))"
   '';
 
   scripts = {
-    # Go engine leg: same command `devenv test` runs via enterTest below.
-    # -short skips the kernel-FUSE e2e and live-backend tests (~90s battery).
-    engine-go-test.exec = ''
-      (cd "$DEVENV_ROOT/engine-go" && go vet ./... && go test ./... -short)
-    '';
-
     # Rust engine leg: formatting, lints, and the unit/integration battery.
     # Kernel-FUSE tests self-skip when /dev/fuse or fusermount3 is missing.
     engine-rs-test.exec = ''
@@ -125,11 +116,10 @@ in
     '';
   };
 
-  # `devenv test` — used locally and by CI. Runs the Go and Rust engine legs,
-  # sidecar checks, the differential testkit, NSH checks/tests, and native
+  # `devenv test` — used locally and by CI. Runs the Rust engine leg, sidecar
+  # checks, the differential testkit, NSH checks/tests, and native
   # formatting/compile checks in the pinned environment.
   enterTest = ''
-    (cd engine-go && go vet ./... && go test ./... -short)
     (cd engine-rs && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets)
     (cd sidecar && npm ci --no-audit --no-fund && npm run typecheck && npm test)
     bun test testkit/test

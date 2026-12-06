@@ -8,12 +8,10 @@
   portable ? false,
 }:
 
-# Rust sync engine (`pds-engine`), the packaged default during the W5
-# coexistence wave. Built from the standalone `engine-rs` crate and its
-# committed Cargo.lock. The Go engine stays staged beside it for the
-# one-release rollback. Engine tests run through `devenv test`; the
-# kernel-FUSE and process batteries need /dev/fuse plus a setuid
-# `fusermount3`, which the Nix sandbox lacks.
+# Rust sync engine (`pds-engine`), the packaged and only engine. Built from
+# the standalone `engine-rs` crate and its committed Cargo.lock. Engine tests
+# run through `devenv test`; the kernel-FUSE and process batteries need
+# /dev/fuse plus a setuid `fusermount3`, which the Nix sandbox lacks.
 #
 # flake.nix reuses this derivation with pkgsCross.musl64.rustPlatform for
 # `pds-engine-musl`, the statically linked engine used by release/staging.
@@ -30,8 +28,8 @@ rustPlatform.buildRustPackage {
 
   src = "${self}/engine-rs";
 
-  # `cargoLock.lockFile` pins every crate to the versions Go and Rust
-  # coexistence were verified against; do not switch to a bare `cargoHash`.
+  # `cargoLock.lockFile` pins every crate to the versions the engine was
+  # verified against; do not switch to a bare `cargoHash`.
   cargoLock.lockFile = "${self}/engine-rs/Cargo.lock";
 
   # FUSE/process tests require /dev/fuse and fusermount3 (not sandboxable).

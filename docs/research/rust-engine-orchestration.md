@@ -2,15 +2,15 @@
 
 **Purpose:** execution plan and historical orchestration record for `docs/research/rust-engine-migration.md`.  
 **Orchestrator:** this chat.  
-**Mode:** code execution and R7 release acceptance complete through independent ACCEPT; default flip applied in the working tree. Rust `pds-engine` is the packaged default, with Go `pds-engine-go` staged for one release as the explicit rollback. R8 removal and the rollback windows remain pending; no production-ready claim until the actual tagged release passes acceptance.  
+**Mode:** complete historical record. R7 release acceptance was independently accepted, the Rust `pds-engine` became the packaged default, and R8 (2026-12-06) removed `engine-go/`, `mygo-shell/`, and every Go build/test/release/rollback path. Rust is the only engine. Tagged-release acceptance remains the outstanding product gate; no production-ready claim until it passes.
 **Target:** Linux x86_64 only. No arm64 work.
 
 ## 1. Orchestration rules
 
 1. **Go behavior was the specification during the port.** Agents ported the
    current tests and invariants, not the historical Rust wholesale. The ported
-   Rust engine is now independently code-accepted and the packaged default;
-   Go remains the explicit one-release rollback reference until R8.
+   Rust engine is independently code-accepted and was the packaged default; R8
+   then removed the Go reference implementation and all rollback paths.
 2. **One owner per file.** Every task lists paths it may edit. Shared files are
    owned by the orchestrator unless explicitly assigned.
 3. **Contracts before parallelism.** Agents do not invent interfaces needed by
@@ -33,23 +33,23 @@
     are serialized or use lane-specific target directories with a disk budget.
     Generated targets are cleaned before another full build.
 
-## 1a. Current state (2026-12-06)
+## 1a. Current state (historical completion record)
 
-The wave plan below is the historical execution record. As of this update:
+The wave plan below is the historical execution record. As of R8:
 
 - W0–W5 implementation and W6 independent code review are complete; the Rust
   engine is feature-complete and code-accepted.
-- The aggregate `devenv test` is green, including the 83-test testkit battery
+- The aggregate `devenv test` is green, including the R7 testkit battery
   (differential, strict parity, real-kernel FUSE, bidirectional placeholder
-  rollback).
+  rollback). Cross-engine differential cases became historical in R8.
 - W6 cutover/default and rollback are complete: R7 was independently accepted
   (clean Ubuntu 24.04 package and installed-app acceptance, authenticated
   scratch-account upload/trash/sign-out, packaged bidirectional rollback,
-  portable static Rust and Go engines), and the default flip is applied in the
-  working tree. `pds-engine` is the packaged default; `pds-engine-go` stays
-  staged for one release as the explicit rollback.
-- W7 removal is pending, as are both rollback windows. Do not claim production
-  readiness or a release until the actual tagged release passes acceptance.
+  portable static Rust and Go engines).
+- W7 removal is complete. R8 deleted `engine-go/`, `mygo-shell/`, and all Go
+  toolchain/build/test/package/rollback references. Rust `pds-engine` is the
+  only engine. Do not claim production readiness or a release until the actual
+  tagged release passes acceptance.
 
 ## 2. Ownership retained by the orchestrator
 
@@ -62,7 +62,8 @@ The orchestrator owns coordination and shared integration surfaces:
 - `src/runtime/mod.rs`: top-level runtime wiring.
 - Cross-lane API resolution and integration test runs.
 - `app/`, final `pds-native` review, release defaults, and rollback switches.
-- Final removal of `engine-go/`, `mygo-shell/`, and Go build references.
+- Final removal of `engine-go/`, `mygo-shell/`, and Go build references
+  (completed in R8).
 - Full `devenv test`, NSH/native suites, release staging, clean-machine and
   scratch-account acceptance.
 - Conflict resolution, final commits only when explicitly requested, and user
@@ -195,9 +196,9 @@ special files, stale mounts, SIGTERM cleanup.
 
 ### W5 — Packaging and coexistence
 
-**Status:** implemented and accepted. Both binaries are staged and checked;
-the applied R7 flip makes Rust the packaged default, with Go retained for the
-one-release rollback.
+**Status:** historical. During coexistence both binaries were staged and
+checked, and the R7 flip made Rust the packaged default with Go retained for the
+one-release rollback. R8 removed the Go engine and now stages only `pds-engine`.
 
 | Agent | Assignment | Exclusive paths |
 |---|---|---|
@@ -206,7 +207,7 @@ one-release rollback.
 | **Release agent** | CI/release Rust build, dual-engine stage/install/check, nfpm and clean-machine package harness | `.github/workflows/**`, `packaging/**` |
 | **Documentation agent** | Opt-in/rollback instructions and acceptance evidence | `README.md`, `docs/**`; no AGENT/SPEC status until the orchestrator accepts the gate |
 
-No agent flips the default in W5. Both engines are staged and independently
+No agent flips the default in W5. Both engines were staged and independently
 verified. `app/` remains untouched.
 
 **W5 gate:** unchanged NSH tests against both engines; Nix/tar/deb/rpm opt-in;
@@ -233,16 +234,14 @@ stale mount; full release acceptance and required visual evidence.
 
 ### W7 — Removal
 
-**Status: pending.** No removal starts until the NSH and Rust rollback windows
-and acceptance are complete.
+**Status: complete in R8 (2026-12-06).** The NSH and Rust rollback windows and
+acceptance closed; removal was sequential, with no parallel removal agents.
 
-No parallel removal agents.
-
-1. Orchestrator removes `mygo-shell/` after its NSH rollback window.
-2. Orchestrator removes `engine-go/` after the Rust rollback window.
-3. One cleanup agent may handle mechanical toolchain/reference removal after the
+1. Orchestrator removed `mygo-shell/` after its NSH rollback window.
+2. Orchestrator removed `engine-go/` after the Rust rollback window.
+3. One cleanup agent handled mechanical toolchain/reference removal after the
    deletion decision, with an explicit file list.
-4. One fresh reviewer checks for remaining Go/MyGo build references and missing
+4. One fresh reviewer checked for remaining Go/MyGo build references and missing
    documentation updates.
 
 **W7 gate:** only clearly historical references remain; full devenv/NSH/Cargo/Nix

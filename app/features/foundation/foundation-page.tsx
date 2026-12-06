@@ -66,7 +66,7 @@ export const FoundationPage = () => {
           Closing the window hides it to the tray; a second launch or the
           tray&apos;s Open action shows and focuses it again. Quit is explicit,
           and sync actions remain disabled until the Rust native lane exposes
-          the Go engine.
+          the Rust sync engine.
         </Typography>
         <Typography variant="caption" tone="faint">
           This is a third-party application not officially supported by Proton.

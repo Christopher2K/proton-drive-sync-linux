@@ -10,11 +10,9 @@
 #   sidecar/src/config.ts             APP_VERSION (x-pm-appversion: external-drive-
 #                                     proton_drive_sync@<semver>-<channel>, Proton
 #                                     compliance format — see AGENT.md hard rule 2)
-#   mygo-shell/mygo.json              "version" (rollback shell, kept in tree)
-#   mygo-shell/version.go             fallback when MyGo metadata is unavailable
 #   nix/package.nix                   version
 #   nix/sidecar.nix                   version
-#   nix/engine-rs.nix                 version (staged pds-engine derivation)
+#   nix/engine-rs.nix                 version (pds-engine derivation)
 #   nsh.json                          "version" and "build" (positive integer)
 #   nsh.lock                          local package versions/paths
 #   ext/pds-native/Cargo.toml         package version
@@ -56,8 +54,6 @@ esac
 [ "$appversion" = "$version-alpha" ] \
   || fail "APP_VERSION is '$appversion', want '$version-alpha' (bump the channel only when distribution changes)"
 
-check "mygo-shell/mygo.json version" mygo-shell/mygo.json '"version": "'"$version"'",'
-check "mygo-shell/version.go fallback" mygo-shell/version.go 'return "'"$version"'"'
 check "nix/package.nix version" nix/package.nix 'version = "'"$version"'";'
 check "nix/sidecar.nix version" nix/sidecar.nix 'version = "'"$version"'";'
 check "nix/engine-rs.nix version" nix/engine-rs.nix 'version = "'"$version"'";'

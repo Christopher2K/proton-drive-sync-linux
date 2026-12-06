@@ -1,3 +1,9 @@
+> **Historical record (removed in R8, 2026-12-06).** This document describes the
+> former Go engine, `engine-go/`, and its build/test workflows. R8 deleted the Go
+> engine, the MyGo shell, and every Go toolchain/build/test/package/rollback
+> path. Do not run these instructions or treat Go as a supported implementation;
+> the document is retained for migration/design history.
+
 # Go engine migration — Phase 2 plan
 
 **Goal:** migrate the Rust sync engine (`crates/core/`) to Go, building on the

@@ -792,11 +792,11 @@ mod tests {
         name: String,
         line: String,
         update: String,
-        go: GoWireSection,
+        expected: WireExpectation,
     }
 
     #[derive(Debug, Default, Deserialize)]
-    struct GoWireSection {
+    struct WireExpectation {
         #[serde(default)]
         roundtrip: bool,
         #[serde(default)]
@@ -817,10 +817,10 @@ mod tests {
             assert!(seen.insert(case.name.clone()), "duplicate {}", case.name);
             let raw = json_value(&case.line);
             let object = raw.as_object().expect("fixture line is an object");
-            for (key, want) in &case.go.expect {
+            for (key, want) in &case.expected.expect {
                 assert_eq!(object.get(key), Some(want), "{}: decoded {key}", case.name);
             }
-            for key in &case.go.absent {
+            for key in &case.expected.absent {
                 assert!(
                     !object.contains_key(key),
                     "{}: {key} must be omitted",
@@ -831,7 +831,7 @@ mod tests {
             let update: Update = serde_json::from_str(&case.line)
                 .unwrap_or_else(|error| panic!("{}: decode: {error}", case.name));
             assert_eq!(update.kind_name(), case.update, "{}", case.name);
-            if case.go.roundtrip {
+            if case.expected.roundtrip {
                 assert_eq!(
                     encoded(&update),
                     raw,
@@ -864,7 +864,7 @@ mod tests {
     struct SnapshotCase {
         name: String,
         line: String,
-        go: GoWireSection,
+        expected: WireExpectation,
     }
 
     fn snapshot_cases() -> Vec<SnapshotCase> {
@@ -882,10 +882,10 @@ mod tests {
             assert!(seen.insert(case.name.clone()), "duplicate {}", case.name);
             let raw = json_value(&case.line);
             let object = raw.as_object().expect("fixture line is an object");
-            for (key, want) in &case.go.expect {
+            for (key, want) in &case.expected.expect {
                 assert_eq!(object.get(key), Some(want), "{}: decoded {key}", case.name);
             }
-            for key in &case.go.absent {
+            for key in &case.expected.absent {
                 assert!(
                     !object.contains_key(key),
                     "{}: {key} must be omitted",
@@ -898,7 +898,7 @@ mod tests {
             let Update::Snapshot(_) = &update else {
                 panic!("{}: expected a Snapshot", case.name);
             };
-            if case.go.roundtrip {
+            if case.expected.roundtrip {
                 assert_eq!(
                     encoded(&update),
                     raw,

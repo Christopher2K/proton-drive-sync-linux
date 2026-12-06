@@ -7,13 +7,10 @@ name: Release
 # the GTK 4.6 available on 22.04. Each job:
 #   1. builds the NSH app with the pinned `nsh package --target linux`;
 #   2. stages a self-contained /usr/lib/proton-drive-sync tree (runner + nsh/
-#      + Rust engine (default) + Go engine (one-release rollback) + vendored
-#      Node sidecar) and the /usr/bin launcher;
+#      + Rust engine + vendored Node sidecar) and the /usr/bin launcher;
 #   3. publishes tarball, .deb, .rpm and checksums to a GitHub Release.
 #
-# MyGo remains in the tree as the production rollback path; this workflow
-# packages the NSH shell. An existing tag can be rebuilt via workflow_dispatch
-# (input: tag).
+# An existing tag can be rebuilt via workflow_dispatch (input: tag).
 
 on:
   push:
@@ -55,13 +52,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
-
-      # The Go engine module declares Go 1.26; pin the release toolchain so
-      # no GOTOOLCHAIN download is needed.
-      - name: Install Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: "1.27.3"
 
       - name: Install Node.js 22
         uses: actions/setup-node@v6
@@ -137,21 +127,10 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
 
-      - name: Build the Go engine (rollback)
-        run: |
-          mkdir -p build
-          CGO_ENABLED=0 go -C engine-go build -trimpath -ldflags "-s -w" \
-            -o "$GITHUB_WORKSPACE/build/pds-engine-go" ./cmd/pds-engine-go
-          test -x build/pds-engine-go
-          build/pds-engine-go --help >/dev/null 2>&1
-          echo "Go engine smoke ok"
-
-      # Rust engine for the coexistence window. Rust is the packaged default;
-      # Go is staged beside it for the one-release rollback and selected with
-      # PDS_ENGINE_BIN. The release artifact must be portable: a GNU build
-      # from Nix carries a /nix/store interpreter and fails on a clean
-      # Ubuntu host after installation, so build the static musl target.
-      - name: Build the portable Rust engine (static musl, packaged default)
+      # The release artifact must be portable: a GNU build from Nix carries a
+      # /nix/store interpreter and fails on a clean Ubuntu host after
+      # installation, so build the static musl target.
+      - name: Build the portable Rust engine (static musl)
         run: |
           ./scripts/build-engine-rs-musl.sh --output build/pds-engine
           test -x build/pds-engine
@@ -176,9 +155,8 @@ jobs:
             --sidecar sidecar \
             --staging staging \
             --engine build/pds-engine \
-            --engine-go build/pds-engine-go \
             --version "$version"
-          # The packaged launcher must default to Rust; Go stays explicit-only.
+          # The packaged launcher must default to the Rust engine.
           grep -qF "PDS_ENGINE_BIN:=\$app_dir/pds-engine}" \
             staging/bin/proton-drive-sync
           ./packaging/linux/check-staging.sh staging "$version"
@@ -209,7 +187,7 @@ jobs:
           PDS_VERSION="$version" PDS_ARCH="$arch" /tmp/nfpm package \
             --config packaging/nfpm.yaml --packager rpm --target dist/
 
-      # Both engines must survive every archive format. `rpm -qpl` needs the
+      # The engine must survive every archive format. `rpm -qpl` needs the
       # rpm tool, which the Ubuntu image does not ship by default.
       - name: Validate the release archives
         run: |

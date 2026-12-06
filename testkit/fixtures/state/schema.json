@@ -1,8 +1,8 @@
 {
   "format": "pds-fixture/v1",
   "kind": "state-schema",
-  "description": "Logical SQLite schema shared by the Go engine and the future Rust engine. Both implementations must be able to open the same state.db, apply the same additive migrations in order, and read the same meta keys. This is a contract description, not a byte dump: constraints and defaults are semantically equivalent to engine-go/internal/db/db.go.",
-  "source": "engine-go/internal/db/db.go",
+  "description": "Logical SQLite schema shared by the Rust engine and the native bridge. The engine must be able to open the same state.db, apply the same additive migrations in order, and read the same meta keys. This is a contract description, not a byte dump: constraints and defaults are semantically equivalent to the Rust state store.",
+  "source": "engine-rs/src/state/db.rs",
   "pragmas": [
     {"name": "journal_mode", "value": "WAL"},
     {"name": "busy_timeout", "value": 5000}

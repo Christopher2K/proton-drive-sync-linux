@@ -23,13 +23,13 @@ import { DEFAULT_ROOT, type FakeNode } from "./sidecar/script.ts";
 import { IsolatedWorkspace } from "./workspace.ts";
 
 /**
- * Bidirectional cross-engine resume / rollback drill.
+ * Multi-phase resume / rollback drill.
  *
- * The engines are always launched through an `exec "$PDS_ENGINE_BIN" "$@"`
- * selector, so every phase exercises the production binary-selection
- * mechanism. Roots are copied together with their external per-root state and
- * re-keyed for the destination path. A resume phase fails when the engine
- * issues any `drive.download`: the state and bytes on disk must be reused.
+ * Each phase is launched through an `exec "$PDS_ENGINE_BIN" "$@"` selector, so
+ * every phase exercises the explicit binary override. Roots are
+ * copied together with their external per-root state and re-keyed for the
+ * destination path. A resume phase fails when the engine issues any
+ * `drive.download`: the state and bytes on disk must be reused.
  */
 
 export type DrillEngine = {
@@ -346,8 +346,8 @@ export type RollbackDrillOptions = {
 };
 
 /**
- * Resume the same isolated root with each engine in order. This is the direct
- * cross-engine open/resume check (no copies): every engine after the seed must
+ * Resume the same isolated root with each engine phase in order. This is the
+ * direct restart/resume check (no copies): every phase after the seed must
  * reuse the persisted state and bytes.
  */
 export async function runCrossEngineResume(options: {
@@ -407,8 +407,8 @@ export async function runCrossEngineResume(options: {
 }
 
 /**
- * Seed one root, copy it for the second engine, then copy that result for the
- * third (rollback) engine. Every transition must reuse state and bytes.
+ * Seed one root, copy it for the second phase, then copy that result for the
+ * third (rollback) phase. Every transition must reuse state and bytes.
  */
 export async function runRollbackDrill(
   options: RollbackDrillOptions,
@@ -471,8 +471,8 @@ export async function runRollbackDrill(
 }
 
 /**
- * Placeholder-mode cross-engine resume on one root. The seed hydrates every
- * remote file through the real mount (populating `backing/`), then each engine
+ * Placeholder-mode restart/resume on one root. The seed hydrates every remote
+ * file through the real mount (populating `backing/`), then each later phase
  * must reuse the external DB, backing bytes, and markers without a download.
  */
 export async function runPlaceholderCrossEngineResume(options: {
@@ -490,9 +490,9 @@ export async function runPlaceholderCrossEngineResume(options: {
 }
 
 /**
- * Placeholder-mode bidirectional copied-root rollback. Each copy includes the
- * external per-root state (`state.db`, `backing/`, `root` marker), so a
- * rollback engine must serve the same placeholders and backing bytes without a
+ * Placeholder-mode copied-root rollback. Each copy includes the external
+ * per-root state (`state.db`, `backing/`, `root` marker), so the next engine
+ * phase must serve the same placeholders and backing bytes without a
  * re-download or rehydration.
  */
 export async function runPlaceholderRollbackDrill(options: {

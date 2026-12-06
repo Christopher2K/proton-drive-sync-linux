@@ -2,8 +2,7 @@
 #
 # Consumed by .github/workflows/release.yml and CI, which stage the
 # self-contained NSH app tree in ./staging (launcher under bin/, runner +
-# nsh/ + both sync engines (`pds-engine` Rust default, `pds-engine-go` Go
-# one-release rollback) + vendored Node sidecar under
+# nsh/ + Rust sync engine (`pds-engine`) + vendored Node sidecar under
 # lib/proton-drive-sync/, metadata under share/) at the repository root and
 # invoke nfpm from there:
 #
@@ -26,10 +25,9 @@ priority: optional
 maintainer: Christopher N. Katoyi Kaba <me@christopher2k.dev>
 description: >
   Sync a local folder with Proton Drive (unofficial).
-  Native Linux desktop app (NSH shell), Rust sync engine (default) with the
-  Go engine available for one-release rollback, and a bundled Node.js sidecar
-  running the official Proton Drive SDK. Third-party application, not
-  officially supported by Proton.
+  Native Linux desktop app (NSH shell), Rust sync engine, and a bundled
+  Node.js sidecar running the official Proton Drive SDK. Third-party
+  application, not officially supported by Proton.
 homepage: https://github.com/Christopher2K/proton-drive-sync-linux
 license: MIT
 

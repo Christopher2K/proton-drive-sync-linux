@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import {
@@ -14,9 +12,12 @@ import { w3RemoteScenarios } from "../src/scenarios/w3-remote.ts";
 import { strictCapStatusScenario } from "../src/scenarios/w6.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
+
+async function rust() {
+  return { label: "rust", binary: await ensureReferenceRustEngine() };
+}
 
 function firstDifference(left: string, right: string): string {
   let index = 0;
@@ -25,21 +26,25 @@ function firstDifference(left: string, right: string): string {
   }
   return [
     `first difference at byte ${index}`,
-    `go:   ...${left.slice(Math.max(0, index - 200), index + 400)}`,
-    `rust: ...${right.slice(Math.max(0, index - 200), index + 400)}`,
+    `first:  ...${left.slice(Math.max(0, index - 200), index + 400)}`,
+    `second: ...${right.slice(Math.max(0, index - 200), index + 400)}`,
   ].join("\n");
 }
 
 /**
- * Full normalized observation equality: socket update payloads (including
- * instance/seq/lifecycle/Status), sidecar transcript, logical DB, filesystem,
- * and cleanup. No projection drops any payload for these scenarios.
+ * Full normalized observation equality between two identical Rust runs: socket
+ * update payloads (including instance/seq/lifecycle/Status), sidecar
+ * transcript, logical DB, filesystem, and cleanup. No projection drops any
+ * payload for these scenarios.
  */
-function expectStrictParity(goObservation: ScenarioObservation, rustObservation: ScenarioObservation): void {
-  const comparison = compareObservations(goObservation, rustObservation);
+function expectStrictRepeatable(
+  first: ScenarioObservation,
+  second: ScenarioObservation,
+): void {
+  const comparison = compareObservations(first, second);
   if (!comparison.equal) {
     throw new Error(
-      `strict cross-engine observation mismatch for ${goObservation.scenario}:\n` +
+      `strict observation mismatch across runs for ${first.scenario}:\n` +
         firstDifference(comparison.left, comparison.right),
     );
   }
@@ -56,53 +61,46 @@ function expectClean(observation: ScenarioObservation): void {
   });
 }
 
-async function engines() {
-  return {
-    go: { label: "go", binary: await ensureReferenceGoEngine() },
-    rust: { label: "rust", binary: await ensureReferenceRustEngine() },
-  };
-}
-
 for (const scenario of w3RemoteScenarios) {
-  test(`strict observation parity: ${scenario.name}`, async () => {
-    const { go, rust } = await engines();
-    const goObservation = await runScenario(scenario, go);
-    const rustObservation = await runScenario(scenario, rust);
-    expectClean(goObservation);
-    expectClean(rustObservation);
+  test(`strict observation: ${scenario.name}`, async () => {
+    const engine = await rust();
+    const first = await runScenario(scenario, engine);
+    const second = await runScenario(scenario, engine);
+    expectClean(first);
+    expectClean(second);
 
     // Prove the captured wire window carries payloads, not just names.
-    expect(goObservation.socket.updates.length).toBeGreaterThan(0);
-    for (const update of goObservation.socket.updates) {
+    expect(first.socket.updates.length).toBeGreaterThan(0);
+    for (const update of first.socket.updates) {
       expect(typeof update.instance).toBe("string");
       expect(String(update.seq)).toMatch(/^<seq:\d+>$/);
     }
     // The captured window includes the lifecycle boundary update, not just
     // names: instance/seq already asserted above are part of its payload.
     expect(
-      goObservation.socket.updates.some((update) => update.update === "EngineStarted"),
+      first.socket.updates.some((update) => update.update === "EngineStarted"),
     ).toBe(true);
 
-    expectStrictParity(goObservation, rustObservation);
+    expectStrictRepeatable(first, second);
   }, 180_000);
 }
 
-test("strict observation parity: one Status payload after SetCacheCap", async () => {
-  const { go, rust } = await engines();
-  const goObservation = await runScenario(strictCapStatusScenario, go);
-  const rustObservation = await runScenario(strictCapStatusScenario, rust);
-  expectClean(goObservation);
-  expectClean(rustObservation);
+test("strict observation: one Status payload after SetCacheCap", async () => {
+  const engine = await rust();
+  const first = await runScenario(strictCapStatusScenario, engine);
+  const second = await runScenario(strictCapStatusScenario, engine);
+  expectClean(first);
+  expectClean(second);
 
-  expect(goObservation.socket.updates).toHaveLength(1);
-  expect(goObservation.socket.updates[0]).toMatchObject({
+  expect(first.socket.updates).toHaveLength(1);
+  expect(first.socket.updates[0]).toMatchObject({
     update: "Status",
     state: "running",
     mode: "mirror",
     cache_cap: 123456,
   });
-  expect(typeof goObservation.socket.updates[0]?.instance).toBe("string");
-  expect(String(goObservation.socket.updates[0]?.seq)).toMatch(/^<seq:\d+>$/);
+  expect(typeof first.socket.updates[0]?.instance).toBe("string");
+  expect(String(first.socket.updates[0]?.seq)).toMatch(/^<seq:\d+>$/);
 
-  expectStrictParity(goObservation, rustObservation);
+  expectStrictRepeatable(first, second);
 }, 180_000);

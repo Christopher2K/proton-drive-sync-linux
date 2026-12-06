@@ -594,8 +594,9 @@ fn is_mount_point_path(path: &Path) -> bool {
         };
         let parent = match path.parent() {
             Some(parent) if parent == path => return false,
-            // Go's filepath.Dir("folder") is ".", whereas Path::parent is
-            // the empty path. Relative sync roots must inspect the cwd too.
+            // The legacy shell's filepath.Dir("folder") is ".", whereas
+            // Path::parent is the empty path. Relative sync roots must inspect
+            // the cwd too.
             Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
             Some(parent) => parent,
             None => return false,

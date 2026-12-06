@@ -12,16 +12,13 @@ import {
   waitForStatus,
 } from "../src/drill.ts";
 import {
-  cleanupReferenceGoEngine,
   cleanupReferenceRustEngine,
-  ensureReferenceGoEngine,
   ensureReferenceRustEngine,
 } from "../src/reference.ts";
 import { DEFAULT_ROOT, type FakeNode, type FakeSidecarScript } from "../src/sidecar/script.ts";
 import { IsolatedWorkspace } from "../src/workspace.ts";
 
 afterAll(async () => {
-  await cleanupReferenceGoEngine();
   await cleanupReferenceRustEngine();
 });
 
@@ -185,25 +182,23 @@ async function runGuardCrashRecovery(engine: {
   }
 }
 
-for (const label of ["rust", "go"] as const) {
-  test(
-    `crash/restart keeps the durable guard paused (${label})`,
-    async () => {
-      const binary =
-        label === "rust" ? await ensureReferenceRustEngine() : await ensureReferenceGoEngine();
-      const report = await runGuardCrashRecovery({ label, binary });
-      expect(report.cleanup).toEqual({
-        workspaceRemoved: true,
-        childrenReaped: true,
-        mountsLeft: [],
-      });
-      expect(report.guardBeforeCrash).toBe(true);
-      expect(report.guardAfterRestart).toBe(true);
-      // The durable pause must not drain anything before an explicit resume.
-      expect(report.trashedAfterIdle).toBe(report.trashedAtRestart);
-      expect(report.trashedAfterResume).toBe(10);
-      expect(report.downloadsAfterRestart).toBe(0);
-    },
-    300_000,
-  );
-}
+test(
+  "crash/restart keeps the durable guard paused (Rust)",
+  async () => {
+    const label = "rust";
+    const binary = await ensureReferenceRustEngine();
+    const report = await runGuardCrashRecovery({ label, binary });
+    expect(report.cleanup).toEqual({
+      workspaceRemoved: true,
+      childrenReaped: true,
+      mountsLeft: [],
+    });
+    expect(report.guardBeforeCrash).toBe(true);
+    expect(report.guardAfterRestart).toBe(true);
+    // The durable pause must not drain anything before an explicit resume.
+    expect(report.trashedAfterIdle).toBe(report.trashedAtRestart);
+    expect(report.trashedAfterResume).toBe(10);
+    expect(report.downloadsAfterRestart).toBe(0);
+  },
+  300_000,
+);

@@ -1,5 +1,5 @@
 /**
- * Scripted fake Proton Drive sidecar for differential tests.
+ * Scripted fake Proton Drive sidecar for engine regression tests.
  *
  * Speaks the real NDJSON JSON-RPC 2.0 protocol on stdin/stdout (see
  * docs/protocol.md) and records every request, response, and notification to

@@ -16,7 +16,7 @@ export const PreferencesPage = () => (
       <Typography variant="heading">Native integration pending</Typography>
       <Typography variant="body" tone="muted">
         Sync folder, cache cap, sync mode, and account preferences stay owned by
-        the Go engine and the Rust adapter. This shell does not fake those APIs.
+        the Rust sync engine and native adapter. This shell does not fake those APIs.
       </Typography>
       <Typography variant="caption" tone="faint">
         No settings are read or written by this spike.

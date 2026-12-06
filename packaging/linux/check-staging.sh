@@ -3,18 +3,13 @@
 #
 # Used by CI and the release workflow after packaging/linux/stage-nsh.sh.
 # Verifies the self-contained app tree, metadata ids, licenses, executable
-# bits, the launcher syntax, both engine flag parsers, ELF portability, and
+# bits, the launcher syntax, the engine flag parser, ELF portability, and
 # (when available) desktop/AppStream validation and shared-library resolution.
 #
-# Release engines must be static and must not carry Nix-store interpreters or
-# shared dependencies (see packaging/linux/check-portable-elf.sh). A staging
-# tree produced intentionally from Nix-store packages can opt out with
+# The release engine must be static and must not carry a Nix-store interpreter
+# or shared dependencies (see packaging/linux/check-portable-elf.sh). A
+# staging tree produced intentionally from Nix-store packages can opt out with
 # PDS_ALLOW_NIX_STORE=1.
-#
-# During the Rust/Go coexistence window the tree carries two engines:
-# `pds-engine` (the packaged default) and `pds-engine-go` (the one-release
-# rollback selected with PDS_ENGINE_BIN). Each gets its own executable and
-# --help check.
 set -euo pipefail
 
 fail() { echo "check-staging: $*" >&2; exit 1; }
@@ -30,7 +25,6 @@ version=${2:-}
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 app_dir="$staging/lib/proton-drive-sync"
 launcher="$staging/bin/proton-drive-sync"
-engine_go="$app_dir/pds-engine-go"
 engine_rust="$app_dir/pds-engine"
 desktop="$staging/share/applications/dev.christopher2k.protondrivesync.desktop"
 metainfo="$staging/share/metainfo/dev.christopher2k.protondrivesync.metainfo.xml"
@@ -43,7 +37,6 @@ license="$staging/share/doc/proton-drive-sync/LICENSE"
 [ -d "$app_dir/nsh" ] || fail "missing NSH bundle: $app_dir/nsh"
 [ -f "$app_dir/nsh/bundle.nshc" ] || fail "missing NSH bytecode: $app_dir/nsh/bundle.nshc"
 [ -f "$app_dir/nsh/app.json" ] || fail "missing NSH manifest: $app_dir/nsh/app.json"
-[ -x "$engine_go" ] || fail "missing Go engine: $engine_go"
 [ -x "$engine_rust" ] || fail "missing Rust engine: $engine_rust"
 [ -f "$app_dir/sidecar/src/index.ts" ] || fail "missing sidecar entry: $app_dir/sidecar/src/index.ts"
 [ -d "$app_dir/sidecar/node_modules" ] || fail "sidecar dependencies are not vendored"
@@ -59,13 +52,10 @@ if grep -q "Developer/proton-drive-sync" "$launcher"; then
   fail "launcher contains a development path"
 fi
 
-# The packaged default must be Rust. Go remains staged only as the explicit
-# PDS_ENGINE_BIN rollback.
+# The packaged engine is Rust; PDS_ENGINE_BIN stays an optional custom-Rust
+# override.
 grep -qF "PDS_ENGINE_BIN:=\$app_dir/pds-engine}" "$launcher" \
   || fail "launcher does not default PDS_ENGINE_BIN to the Rust pds-engine"
-if grep -qF "PDS_ENGINE_BIN:=\$app_dir/pds-engine-go}" "$launcher"; then
-  fail "launcher still defaults PDS_ENGINE_BIN to pds-engine-go"
-fi
 
 # Metadata must use the real application id, and agree on the executable.
 grep -q '^Exec=proton-drive-sync$' "$desktop" \
@@ -84,19 +74,13 @@ if [ -n "$version" ]; then
     || fail "AppStream metadata does not carry dated release $version"
 fi
 
-# Both engines' flag parsers must answer --help. Keep the executable and
-# --help checks independent per binary: passing both paths to one `test -x`
-# would be invalid, and a missing one must name itself in the failure.
-[ -x "$engine_go" ] || fail "Go engine is not executable: $engine_go"
-"$engine_go" --help >/dev/null 2>&1 \
-  || fail "Go engine --help failed: $engine_go"
-
+# The engine's flag parser must answer --help.
 [ -x "$engine_rust" ] || fail "Rust engine is not executable: $engine_rust"
 "$engine_rust" --help >/dev/null 2>&1 \
   || fail "Rust engine --help failed: $engine_rust"
 
 # Release artifacts must run on a clean machine: no Nix-store interpreter or
-# shared dependency. Both engines must be statically linked; the NSH runner
+# shared dependency. The engine must be statically linked; the NSH runner
 # stays dynamically linked against the distro GTK/WebKit stack, but its
 # interpreter and NEEDED entries must still be portable. Intentional
 # Nix-store staging trees opt out with PDS_ALLOW_NIX_STORE=1.
@@ -104,15 +88,15 @@ portable="$repo_root/packaging/linux/check-portable-elf.sh"
 [ -x "$portable" ] || fail "missing portability checker: $portable"
 if [ "${PDS_ALLOW_NIX_STORE:-0}" = "1" ]; then
   "$portable" --allow-nix-store "$app_dir/ProtonDriveSync"
-  "$portable" --allow-nix-store "$engine_go" "$engine_rust"
+  "$portable" --allow-nix-store "$engine_rust"
 else
   "$portable" "$app_dir/ProtonDriveSync"
-  "$portable" --require-static "$engine_go" "$engine_rust"
+  "$portable" --require-static "$engine_rust"
 fi
 
 # Every non-system dependency must resolve on this machine.
 if command -v ldd >/dev/null 2>&1; then
-  for binary in "$app_dir/ProtonDriveSync" "$engine_go" "$engine_rust"; do
+  for binary in "$app_dir/ProtonDriveSync" "$engine_rust"; do
     if ldd "$binary" 2>/dev/null | grep -q 'not found'; then
       echo "check-staging: unresolved libraries for $binary:" >&2
       ldd "$binary" | grep 'not found' >&2 || true

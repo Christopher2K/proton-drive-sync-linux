@@ -432,7 +432,7 @@ impl EngineCore {
         let Some(binary) = binary else {
             self.fail_start(
                 generation,
-                "Could not find the sync engine binary. Set PDS_ENGINE_BIN or install pds-engine (or pds-engine-go) next to the app."
+                "Could not find the sync engine binary. Set PDS_ENGINE_BIN or install pds-engine next to the app."
                     .to_owned(),
             );
             return;
@@ -489,13 +489,20 @@ impl EngineCore {
         // PR_SET_PDEATHSIG mean "the app died", not "a short retry thread
         // finished".
         let (ready_tx, ready_rx) = mpsc::channel();
-        let (go_tx, go_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
         let process_core = self.clone();
         let process_socket = socket.clone();
         let process = thread::Builder::new()
             .name(format!("pds-engine-process-{generation}"))
             .spawn(move || {
-                process_core.run_process(generation, root, process_socket, binary, ready_tx, go_rx)
+                process_core.run_process(
+                    generation,
+                    root,
+                    process_socket,
+                    binary,
+                    ready_tx,
+                    proceed_rx,
+                )
             });
         if let Err(error) = process {
             self.fail_start(
@@ -524,14 +531,14 @@ impl EngineCore {
             if state.generation != generation {
                 drop(state);
                 let _ = self.signal_group(&session, libc::SIGKILL);
-                let _ = go_tx.send(());
+                let _ = proceed_tx.send(());
                 return;
             }
             state.session = Some(session.clone());
         }
         // The process may exit immediately; its Stopped event must come after
         // the Starting event already emitted above.
-        let _ = go_tx.send(());
+        let _ = proceed_tx.send(());
 
         let connection_core = self.clone();
         let connection_session = session.clone();
@@ -557,7 +564,7 @@ impl EngineCore {
         socket: PathBuf,
         binary: EngineBinary,
         ready: mpsc::Sender<Result<Arc<LiveSession>, String>>,
-        go: mpsc::Receiver<()>,
+        proceed: mpsc::Receiver<()>,
     ) {
         let mut command = Command::new(&binary.path);
         command
@@ -616,7 +623,7 @@ impl EngineCore {
             let _ = child.wait();
             return;
         }
-        if go.recv().is_err() {
+        if proceed.recv().is_err() {
             let _ = self.signal_group(&session, libc::SIGKILL);
         }
         let status = child.wait();
@@ -1448,6 +1455,9 @@ fn resolve_socket(socket: Option<String>) -> PathBuf {
     if let Some(socket) = socket.filter(|socket| !socket.trim().is_empty()) {
         return PathBuf::from(socket);
     }
+    // `PDS_ENGINE_GO_SOCK` and `pds-engine-go.sock` are the legacy socket
+    // names. They are intentionally kept so an app upgrade resumes on the same
+    // protocol endpoint.
     if let Some(socket) = env::var_os("PDS_ENGINE_GO_SOCK").filter(|value| !value.is_empty()) {
         return PathBuf::from(socket);
     }
@@ -1870,7 +1880,7 @@ mod tests {
     #[test]
     fn missing_executable_does_not_retry() {
         let mut harness = Harness::tuned("normal", |config| {
-            config.binary_override = Some(PathBuf::from("/definitely/not/pds-engine-go"));
+            config.binary_override = Some(PathBuf::from("/definitely/not/pds-engine"));
         });
         harness.start();
         let events = events_until(&mut harness.receiver, |event| {

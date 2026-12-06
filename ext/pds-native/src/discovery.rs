@@ -1,10 +1,10 @@
 //! Engine executable discovery.
 //!
-//! `PDS_ENGINE_BIN` always wins. Otherwise both implementations are looked for
-//! next to the running executable (the packaged layout), in development build
-//! directories, and finally on `PATH`. At every location the Rust engine
-//! (`pds-engine`) is preferred over the Go engine (`pds-engine-go`); either
-//! binary satisfies the adapter's unchanged JSON-line contract.
+//! `PDS_ENGINE_BIN` always wins. Otherwise the Rust engine (`pds-engine`) is
+//! looked for next to the running executable (the packaged layout), in
+//! development build directories, and finally on `PATH`. Any executable with
+//! that name satisfies the adapter's unchanged JSON-line contract;
+//! `PDS_ENGINE_BIN` remains an optional override for a custom Rust engine.
 
 use std::{
     env,
@@ -13,11 +13,7 @@ use std::{
 };
 
 /// Rust engine executable name.
-const RUST_ENGINE: &str = "pds-engine";
-/// Go engine executable name (coexistence rollback).
-const GO_ENGINE: &str = "pds-engine-go";
-/// Candidate executable names, most preferred first.
-const ENGINE_NAMES: [&str; 2] = [RUST_ENGINE, GO_ENGINE];
+const ENGINE: &str = "pds-engine";
 
 /// A resolved engine executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,24 +50,20 @@ fn discover_with(
     }
 
     for directory in directories {
-        for name in ENGINE_NAMES {
-            let candidate = directory.join(name);
-            if is_executable(&candidate) {
-                return Some(EngineBinary {
-                    path: candidate,
-                    source: source_for(directory),
-                });
-            }
+        let candidate = directory.join(ENGINE);
+        if is_executable(&candidate) {
+            return Some(EngineBinary {
+                path: candidate,
+                source: source_for(directory),
+            });
         }
     }
 
-    for name in ENGINE_NAMES {
-        if let Some(path) = find_on_path_with(name, path) {
-            return Some(EngineBinary {
-                path,
-                source: "path",
-            });
-        }
+    if let Some(path) = find_on_path_with(ENGINE, path) {
+        return Some(EngineBinary {
+            path,
+            source: "path",
+        });
     }
     None
 }
@@ -79,9 +71,8 @@ fn discover_with(
 /// Candidate directories for one executable/current-directory pair.
 ///
 /// Packaged siblings come first, then development build outputs. Each ancestor
-/// contributes the Rust engine's own `target/{debug,release}` before the
-/// pre-existing shared `target` and `engine-go` locations, so a built
-/// `pds-engine` wins while Go layouts keep working.
+/// contributes the engine crate's own `target/{debug,release}` before the
+/// shared `target` locations.
 fn discovery_dirs_for(executable: Option<&Path>, current: Option<&Path>) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     if let Some(executable) = executable {
@@ -115,14 +106,14 @@ fn push_development_dirs(directories: &mut Vec<PathBuf>, ancestor: &Path) {
     push_dir(directories, ancestor.join("engine-rs"));
     push_dir(directories, ancestor.join("target").join("debug"));
     push_dir(directories, ancestor.join("target").join("release"));
-    push_dir(directories, ancestor.join("engine-go"));
     push_dir(directories, ancestor.to_path_buf());
 }
 
 fn source_for(directory: &Path) -> &'static str {
-    if directory.file_name().is_some_and(|name| {
-        name == "debug" || name == "release" || name == "engine-go" || name == "engine-rs"
-    }) {
+    if directory
+        .file_name()
+        .is_some_and(|name| name == "debug" || name == "release" || name == "engine-rs")
+    {
         "repo"
     } else {
         "adjacent"
@@ -219,33 +210,20 @@ mod tests {
     }
 
     #[test]
-    fn rust_engine_is_preferred_over_go_in_the_same_location() {
+    fn rust_engine_is_discovered_in_a_location() {
         let directory = tempfile::tempdir().expect("temp dir");
-        let go = executable(directory.path(), GO_ENGINE);
-        let rust = executable(directory.path(), RUST_ENGINE);
+        let rust = executable(directory.path(), ENGINE);
 
         let found = discover_with(None, &[directory.path().to_path_buf()], None)
-            .expect("an engine must be found");
+            .expect("the Rust engine must be found");
         assert_eq!(found.path, rust);
-        assert_ne!(found.path, go);
-        assert_eq!(found.source, "adjacent");
-    }
-
-    #[test]
-    fn go_engine_remains_the_fallback_when_rust_is_absent() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let go = executable(directory.path(), GO_ENGINE);
-
-        let found = discover_with(None, &[directory.path().to_path_buf()], None)
-            .expect("the Go engine must still be found");
-        assert_eq!(found.path, go);
         assert_eq!(found.source, "adjacent");
     }
 
     #[test]
     fn explicit_override_wins_over_a_discovered_rust_engine() {
         let directory = tempfile::tempdir().expect("temp dir");
-        let rust = executable(directory.path(), RUST_ENGINE);
+        let rust = executable(directory.path(), ENGINE);
         let configured = executable(directory.path(), "custom-engine");
 
         let found = discover_with(
@@ -262,7 +240,7 @@ mod tests {
     #[test]
     fn missing_explicit_override_does_not_fall_back_to_discovery() {
         let directory = tempfile::tempdir().expect("temp dir");
-        executable(directory.path(), RUST_ENGINE);
+        executable(directory.path(), ENGINE);
         let missing = directory.path().join("not-here");
 
         assert!(
@@ -283,13 +261,11 @@ mod tests {
         fs::create_dir_all(&bin).expect("bin dir");
         let app = bin.join("proton-drive-sync");
         fs::write(&app, []).expect("app placeholder");
-        let rust = executable(&bin, RUST_ENGINE);
-        let go = executable(&bin, GO_ENGINE);
+        let rust = executable(&bin, ENGINE);
 
         let directories = discovery_dirs_for(Some(&app), None);
         let found = discover_with(None, &directories, None).expect("packaged sibling");
-        assert_eq!(found.path, rust, "the packaged Rust sibling wins");
-        assert_ne!(found.path, go);
+        assert_eq!(found.path, rust, "the packaged Rust sibling");
         assert_eq!(found.source, "adjacent");
     }
 
@@ -300,7 +276,7 @@ mod tests {
         fs::create_dir_all(&bin).expect("bin dir");
         let app = bin.join("proton-drive-sync");
         fs::write(&app, []).expect("app placeholder");
-        let rust = executable(package.path(), RUST_ENGINE);
+        let rust = executable(package.path(), ENGINE);
 
         let directories = discovery_dirs_for(Some(&app), None);
         let found = discover_with(None, &directories, None).expect("parent sibling");
@@ -313,7 +289,7 @@ mod tests {
         let repository = tempfile::tempdir().expect("temp dir");
         let target = repository.path().join("engine-rs/target/debug");
         fs::create_dir_all(&target).expect("target dir");
-        let rust = executable(&target, RUST_ENGINE);
+        let rust = executable(&target, ENGINE);
         let exe = repository
             .path()
             .join("ext/pds-native/target/debug/pds-native-tests");
@@ -326,38 +302,13 @@ mod tests {
     }
 
     #[test]
-    fn existing_engine_go_development_location_is_preserved() {
-        let repository = tempfile::tempdir().expect("temp dir");
-        let engine_go = repository.path().join("engine-go");
-        fs::create_dir_all(&engine_go).expect("engine-go dir");
-        let go = executable(&engine_go, GO_ENGINE);
-        let exe = repository
-            .path()
-            .join("ext/pds-native/target/debug/pds-native-tests");
-        fs::create_dir_all(exe.parent().expect("exe parent")).expect("exe dir");
-
-        let directories = discovery_dirs_for(Some(&exe), Some(repository.path()));
-        let found = discover_with(None, &directories, None).expect("engine-go location");
-        assert_eq!(found.path, go);
-        assert_eq!(found.source, "repo");
-    }
-
-    #[test]
-    fn path_lookup_prefers_rust_then_go() {
-        let first = tempfile::tempdir().expect("first path dir");
-        let second = tempfile::tempdir().expect("second path dir");
-        let go = executable(first.path(), GO_ENGINE);
-        let rust = executable(second.path(), RUST_ENGINE);
-        let path = env::join_paths([first.path(), second.path()]).expect("join path");
+    fn path_lookup_finds_the_rust_engine() {
+        let directory = tempfile::tempdir().expect("path dir");
+        let rust = executable(directory.path(), ENGINE);
+        let path = env::join_paths([directory.path()]).expect("join path");
 
         let found = discover_with(None, &[], Some(path.as_os_str())).expect("PATH lookup");
         assert_eq!(found.path, rust);
-        assert_ne!(found.path, go);
-        assert_eq!(found.source, "path");
-
-        fs::remove_file(&rust).expect("remove rust engine");
-        let found = discover_with(None, &[], Some(path.as_os_str())).expect("Go PATH fallback");
-        assert_eq!(found.path, go);
         assert_eq!(found.source, "path");
     }
 }
