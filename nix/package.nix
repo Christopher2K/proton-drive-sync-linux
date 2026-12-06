@@ -217,7 +217,9 @@ stdenv.mkDerivation {
       --set-default PDS_ENGINE_BIN "$out/lib/proton-drive-sync/pds-engine"
       --set PDS_SIDECAR_DIR "$out/lib/proton-drive-sync/sidecar"
       --set PDS_AUTOSTART_EXE "$out/bin/proton-drive-sync"
-      --prefix PATH : "${
+      # NixOS's setuid helper must precede the non-setuid Nix fuse3 binary:
+      # fuser selects the first fusermount3 on PATH when mounting placeholders.
+      --prefix PATH : "/run/wrappers/bin:${
         lib.makeBinPath [
           nodejs_22
           fuse3
