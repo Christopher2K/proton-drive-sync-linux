@@ -28,6 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: ./scripts/check-versions.sh
+      # Once the release exists, never let its Nix pin drift from the archive.
+      # A not-yet-published release PR skips this check (the archive is 404).
+      - run: ./scripts/check-release-hash.sh
 
   # Workflow and release-script lint. Keep the tool versions pinned so a new
   # actionlint release cannot fail an unrelated PR.

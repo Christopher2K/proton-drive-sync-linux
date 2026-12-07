@@ -201,7 +201,12 @@ The pre-Go-port Rust workspace (`crates/`) was removed in Phase 2 (2026-11-08), 
   merge, `.github/workflows/tag-release.yml` reads the new version, tags
   `vX.Y.Z`, and dispatches `.github/workflows/release.yml` (Ubuntu 24.04,
   amd64, tarball + deb + rpm); tags pushed by CI do not fire
-  `push: tags`, hence the explicit dispatch. `scripts/check-versions.sh` runs
+  `push: tags`, hence the explicit dispatch. After publishing, `release.yml`
+  verifies the amd64 tarball, updates `nix/release.nix` on a branch, opens its
+  hash-pin PR, and dispatches CI explicitly. Merge that PR to complete the Nix
+  release. `scripts/check-release-hash.sh` verifies the current published pin
+  in CI, and `release.sh` requires the current release's pin to verify before
+  allowing another bump. `scripts/check-versions.sh` runs
   in CI to catch drift. `actionlint` + `shellcheck` are in the devenv — run
   them after touching workflows or release scripts. Release smoke checks must
   test the `pds-engine` binary with its own `test -x`; passing multiple paths

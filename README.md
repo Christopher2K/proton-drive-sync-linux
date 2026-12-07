@@ -285,7 +285,11 @@ publishes:
 
 The Nix package pins the published NSH tarball rather than rebuilding it; the
 artifact URLs and SRI hashes live in `nix/release.nix`, and `PDS_ARTIFACT`
-overrides them for local builds.
+overrides them for local builds. After publishing a release, the workflow opens
+a hash-pin PR automatically and dispatches CI for it. Merge that PR to make the
+new version available to Nix users. `scripts/release.sh` also refuses to start
+another release until the current published archive matches its Nix pin, and CI
+re-verifies the current published pin.
 
 **Release acceptance is not complete yet.** R7 engine acceptance passed:
 independent code review, the 83-test battery, clean Ubuntu 24.04 package and
