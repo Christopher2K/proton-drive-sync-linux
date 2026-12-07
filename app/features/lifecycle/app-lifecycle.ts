@@ -168,13 +168,8 @@ export const AppLifecycle = {
         console.error("proton-drive-sync: tray unavailable", error);
       }
 
-      return () => {
-        try {
-          Tray.set(null);
-        } catch {
-          // The host has already removed the tray.
-        }
-      };
+      // Tray.set updates the existing item in place. An effect cleanup would
+      // run before every status refresh and unregister the item first.
     });
 
     try {
