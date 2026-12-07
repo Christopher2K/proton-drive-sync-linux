@@ -35,7 +35,7 @@
 let
   # Single product version (mirrored to sidecar/package.json and the Nix
   # derivations by scripts/release.sh; scripts/check-versions.sh enforces it).
-  version = "0.7.2";
+  version = "0.7.3";
 
   # Pinned release artifact (runner + nsh/ bundle). See nix/release.nix.
   release = import ./release.nix { inherit version; };

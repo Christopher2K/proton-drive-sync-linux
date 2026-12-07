@@ -25,7 +25,7 @@
 let
   # Single product version (scripts/release.sh mirrors it from
   # sidecar/package.json; scripts/check-versions.sh enforces it).
-  version = "0.7.2";
+  version = "0.7.3";
 in
 rustPlatform.buildRustPackage {
   pname = "pds-engine";
