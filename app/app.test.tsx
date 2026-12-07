@@ -34,9 +34,21 @@ type OpenOptions = {
   rootLocked?: boolean;
 };
 
-const openApp = async (options: OpenOptions = {}) => {
+const openApp = async (
+  options: OpenOptions = {},
+  trayUpdates?: (unknown | null)[],
+) => {
   const app = await open("./features/lifecycle/host-fixture.tsx", {
     platform: "linux",
+    modules: trayUpdates
+      ? {
+          "nsh/desktop": {
+            "Tray.set": (update: unknown | null) => {
+              trayUpdates.push(update);
+            },
+          },
+        }
+      : undefined,
     host: {
       params: {
         minimized: options.minimized ?? false,
@@ -148,6 +160,18 @@ test("closing hides without quitting, and reopen restores focus", async () => {
   await app.waitUntil(
     () => engineCalls(app).filter((call) => call === "start").length === 1,
   );
+});
+
+test("tray status updates keep the icon registered", async () => {
+  const trayUpdates: (unknown | null)[] = [];
+  const { send } = await openApp({}, trayUpdates);
+
+  expect(trayUpdates).toHaveLength(1);
+  await send(startingEvent(1, 1));
+  await send(snapshotEvent(2, sampleSnapshot()));
+
+  expect(trayUpdates.length > 1).toBe(true);
+  expect(trayUpdates).not.toContain(null);
 });
 
 test("login starts the browser flow and auto-opens each URL once", async () => {
