@@ -28,7 +28,7 @@
 let
   tag = "v${version}";
   baseUrl = "https://github.com/Christopher2K/proton-drive-sync-linux/releases/download/${tag}";
-  releaseHash = "sha256-bsiMDO6PVIVV7lKnHjb4Aj9yzFqeGWd1qWYus2IoLv0=";
+  releaseHash = "sha256-fZh9aomA7a1i2Gs/kkf0GXJGEZ8FLzLTHlhlugmDkyQ=";
 
   mkArtifact =
     arch: hash:
