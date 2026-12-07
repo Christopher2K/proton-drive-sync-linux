@@ -23,6 +23,8 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -222,3 +224,66 @@ jobs:
           tag_name: ${{ inputs.tag || github.ref_name }}
           files: dist/*
           generate_release_notes: true
+
+  pin-nix:
+    name: Pin the Nix release artifact
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      # GITHUB_TOKEN pushes do not trigger CI, so dispatch it explicitly after
+      # opening the PR. Branch protection still requires review/checks before
+      # the pin lands on main.
+      - name: Open the hash-pin PR
+        run: |
+          version="${TAG#v}"
+          current="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' sidecar/package.json | head -n1)"
+          if [ "$current" != "$version" ]; then
+            echo "::error::main is at v$current, not the released $TAG; refusing to pin the wrong version"
+            exit 1
+          fi
+
+          ./scripts/check-release-hash.sh --pin
+          if git diff --quiet -- nix/release.nix; then
+            echo "::notice::$TAG already has the correct Nix hash on main"
+            exit 0
+          fi
+
+          branch="chore/pin-${TAG}-release-hash"
+          existing="$(gh pr list --state open --head "$branch" --json url --jq '.[0].url // empty')"
+          if [ -n "$existing" ]; then
+            echo "::notice::hash-pin PR already exists: $existing"
+            exit 0
+          fi
+
+          hash="$(sed -n 's/^  releaseHash = "\([^"]*\)";/\1/p' nix/release.nix)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add nix/release.nix
+          git commit -m "chore: pin $TAG release artifact hash"
+          git push -u origin "$branch"
+
+          pr_body="$(cat <<EOF
+          Pin the published amd64 tarball hash for $TAG in \`nix/release.nix\`.
+
+          ## Proof
+
+          - \`scripts/check-release-hash.sh --pin\` downloaded the published archive and computed \`$hash\`.
+          - The Release workflow validated the archive before publication.
+          - No UI changes; this is release plumbing.
+
+          Merging this PR completes Nix package availability for $TAG.
+          EOF
+          )"
+          pr_url="$(gh pr create --base main --head "$branch" \
+            --title "chore: pin $TAG release artifact hash" --body "$pr_body")"
+          gh workflow run ci.yml --ref "$branch"
+          echo "::notice::opened $pr_url and dispatched CI"

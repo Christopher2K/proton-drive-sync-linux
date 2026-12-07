@@ -6,7 +6,8 @@
 #   scripts/release.sh <major|minor|patch>   (from the repository root)
 #
 # What it does:
-#   1. Verifies a clean tree on `main`, in sync with `origin/main`.
+#   1. Verifies a clean tree on `main`, in sync with `origin/main`, and checks
+#      that the current release's published archive matches its Nix hash pin.
 #   2. Computes the next version and rewrites every version site
 #      (sidecar package.json — the source of truth — plus the Proton
 #      compliance APP_VERSION string in sidecar/src/config.ts, the Nix
@@ -19,6 +20,9 @@
 #      product version on main, tags `vX.Y.Z` and dispatches the release
 #      build (.github/workflows/release.yml: NSH app + Rust engine +
 #      vendored sidecar, tarball, .deb, .rpm, GitHub Release).
+#   6. After publication, release.yml opens a PR pinning the new tarball's
+#      Nix hash and dispatches CI for that branch. Merge it to finish the
+#      Nix release.
 #
 # Requires: git, git-cliff, gh, python3 (all in devenv; gh must be
 # authenticated — `gh auth status`). Without gh the branch is still pushed
@@ -40,6 +44,10 @@ git fetch origin main --quiet
 # Local main may be ahead (release.sh does not push), but never behind.
 git merge-base --is-ancestor origin/main HEAD \
   || { echo "release: main is behind origin/main (pull first)" >&2; exit 1; }
+
+# Do not leave Nix users another release behind: the current published archive
+# must match its pin before a new version can replace the URL.
+./scripts/check-release-hash.sh --require
 
 # --- compute the next version ------------------------------------------------
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' sidecar/package.json | head -n1)"
@@ -165,7 +173,8 @@ pr_body="Release v$next.
 ${release_notes}
 
 Merging this PR bumps the product version on \`main\`; the Tag Release
-workflow then tags \`v$next\` and dispatches the release build."
+workflow then tags \`v$next\` and dispatches the release build. After
+publication, that build opens the Nix artifact hash-pin PR."
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   pr_url="$(gh pr create --base main --head "$release_branch" \
     --title "chore(release: v$next)" --body "$pr_body")"
@@ -187,7 +196,8 @@ cat <<EOF
 
 release: waiting on you to merge the PR. After it merges, tag-release.yml
 tags v$next and dispatches release.yml, which publishes the tarball, .deb,
-.rpm and the GitHub Release.
+.rpm and the GitHub Release. The release workflow then opens a second PR
+pinning the new Nix artifact hash; merge that PR to finish the Nix release.
 
 If you need to back out before merging:
 
