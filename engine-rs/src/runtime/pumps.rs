@@ -57,6 +57,8 @@ pub struct InboxProjection {
     pub conflicts: Vec<String>,
     /// Terminally-errored uploads.
     pub errored: Vec<ErroredItem>,
+    /// Dirty upload paths, ordered by path.
+    pub pending: Vec<String>,
 }
 
 /// One activity-feed entry from a running session.
@@ -150,7 +152,9 @@ pub fn status_update(projection: &StatusProjection) -> LegacyUpdate {
 
 /// Projects an inbox observation to the frozen legacy `Inbox` shape.
 pub fn inbox_update(projection: &InboxProjection) -> LegacyUpdate {
-    LegacyUpdate::inbox(projection.conflicts.clone(), projection.errored.clone())
+    let mut update = LegacyUpdate::inbox(projection.conflicts.clone(), projection.errored.clone());
+    update.pending = projection.pending.clone();
+    update
 }
 
 /// Projects an activity observation to the frozen legacy `Activity` shape.

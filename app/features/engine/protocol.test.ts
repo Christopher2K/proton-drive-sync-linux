@@ -48,6 +48,26 @@ test("keeps omitted update fields absent", () => {
   expect(decoded.value.seq).toBe("42");
 });
 
+test("decodes pending inbox paths and defaults older snapshots to empty", () => {
+  const update = decodeUpdate({
+    update: "Inbox",
+    conflicts: [],
+    errored: [],
+    pending: ["Documents/report.txt"],
+  });
+  expect(update.ok).toBe(true);
+  if (update.ok) expect(update.value.pending).toEqual(["Documents/report.txt"]);
+
+  const snapshot = sampleSnapshot();
+  const legacySnapshot = {
+    ...snapshot,
+    inbox: { conflicts: [], errored: [] },
+  };
+  const decoded = decodeSnapshot(legacySnapshot);
+  expect(decoded.ok).toBe(true);
+  if (decoded.ok) expect(decoded.value.inbox.pending).toEqual([]);
+});
+
 test("rejects unknown event kinds and malformed sequence strings", () => {
   expect(
     decodeEngineEvent({ generation: 1, seq: 1, kind: "teleported" }).ok,

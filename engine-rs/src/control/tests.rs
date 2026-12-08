@@ -270,6 +270,14 @@ async fn commands_forward_in_order_including_indexed_spellings() {
             r#"{"cap":null,"cmd":"SetCacheCap"}"#,
             EngineCommand::SetCacheCap(None),
         ),
+        (
+            r#"{"cmd":"RetryUpload","path":"Docs/report.txt"}"#,
+            EngineCommand::RetryUpload("Docs/report.txt".to_owned()),
+        ),
+        (
+            r#"{"cmd":"DeleteLocal","0":"Docs/report.txt"}"#,
+            EngineCommand::DeleteLocal("Docs/report.txt".to_owned()),
+        ),
     ] {
         send(&mut writer, line).await;
         assert_eq!(next_command(&mut harness.commands).await, want, "{line}");

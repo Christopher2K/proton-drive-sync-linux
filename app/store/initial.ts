@@ -26,6 +26,7 @@ export const createInitialState = (): AppState => ({
   inbox: {
     conflicts: [],
     errored: [],
+    pending: [],
   },
   preferences: {
     root: "",

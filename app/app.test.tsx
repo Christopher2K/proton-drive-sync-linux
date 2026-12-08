@@ -99,6 +99,16 @@ const startupCalls = (app: App): string[] =>
 const engineCommand = (app: App, name: string): Record | undefined =>
   records(app).find((entry) => entry.kind === "engine" && entry.call === name);
 
+const captureScreenshot = async (app: App, path: string): Promise<void> => {
+  try {
+    await app.screenshot(path);
+  } catch (error) {
+    if (!String(error).includes("a screenshot needs a real platform")) {
+      throw error;
+    }
+  }
+};
+
 test("shows the splash while the engine starts, without spawning twice", async () => {
   const { app } = await openApp();
 
@@ -127,6 +137,43 @@ test("a running snapshot opens the four-page dashboard at the effective root", a
   expect(app.texts()).toContain("Syncing 2 pending items");
   expect(app.texts()).toContain("a@b.c");
   expect(engineCalls(app).filter((call) => call === "start")).toHaveLength(1);
+});
+
+test("pending uploads support retry and confirmed local deletion", async () => {
+  const { app, send } = await openApp();
+
+  await send(startingEvent(1, 1));
+  await send(snapshotEvent(2, sampleSnapshot()));
+  await app.waitFor("id:pending-uploads");
+
+  expect(app.texts()).toContain("Documents/report.txt");
+  expect(app.texts()).toContain("Photos/large.zip");
+  expect(app.texts()).toContain("Retry sync");
+  await captureScreenshot(app, "/tmp/opencode/pending-uploads-overview.png");
+
+  await app.press("id:pending-retry-Documents/report.txt");
+  await app.waitUntil(() => engineCommand(app, "retryUpload") !== undefined);
+  expect(engineCommand(app, "retryUpload")).toMatchObject({
+    generation: 1,
+    value: "Documents/report.txt",
+  });
+
+  await app.press("id:pending-delete-Photos/large.zip");
+  await app.waitFor("id:pending-delete-dialog");
+  expect(app.texts()).toContain(
+    "This deletes the local file and removes its pending upload. Any copy already in Drive is kept.",
+  );
+  await captureScreenshot(app, "/tmp/opencode/pending-uploads-delete.png");
+  await app.press("id:pending-delete-confirm");
+  await app.waitUntil(() => engineCommand(app, "deleteLocal") !== undefined);
+  expect(engineCommand(app, "deleteLocal")).toMatchObject({
+    generation: 1,
+    value: "Photos/large.zip",
+  });
+  expect(app.shows("id:pending-uploads")).toBe(true);
+
+  await send(updateEvent(3, "Inbox", { pending: [] }, { protocolSeq: "11" }));
+  await app.waitUntil(() => !app.shows("id:pending-uploads"));
 });
 
 test("a minimized launch keeps the window hidden until reopen", async () => {
@@ -282,7 +329,7 @@ test("the dashboard renders the real product pages and native version", async ()
     snapshotEvent(
       2,
       sampleSnapshot({
-        inbox: { conflicts: ["Reports/Q3.xlsx"], errored: [] },
+        inbox: { conflicts: ["Reports/Q3.xlsx"], errored: [], pending: [] },
       }),
     ),
   );

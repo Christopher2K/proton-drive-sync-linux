@@ -567,6 +567,16 @@ impl EngineSession for MirrorSession {
                             eprintln!("pds-engine: set cache cap: {error}");
                         }
                     }
+                    Some(EngineCommand::RetryUpload(path)) => {
+                        if let Err(error) = handle.retry_upload(path).await {
+                            eprintln!("pds-engine: retry upload: {error}");
+                        }
+                    }
+                    Some(EngineCommand::DeleteLocal(path)) => {
+                        if let Err(error) = handle.delete_local(path).await {
+                            eprintln!("pds-engine: delete local file: {error}");
+                        }
+                    }
                     Some(EngineCommand::StartLogin) => {}
                 },
                 _ = activity_notify.notified() => {

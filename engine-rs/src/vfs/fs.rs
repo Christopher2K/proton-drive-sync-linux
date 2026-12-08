@@ -279,9 +279,19 @@ impl PdsFs {
         self.tree.ino_of(rel)
     }
 
+    /// Applies engine-originated deletes to state that lives only in the VFS.
+    fn apply_view_discards(&self) {
+        for rel in self.store.take_view_discards() {
+            self.lock_handles().discard_writes(&rel);
+            self.clear_pending_size(&rel);
+            self.lock_state().overlay.remove(&rel);
+        }
+    }
+
     /// Refreshes the tree only when the engine published a new generation, so
     /// the common path does not clone the snapshot map.
     fn refresh(&self) {
+        self.apply_view_discards();
         let generation = self.store.generation();
         if self.tree.generation() != generation {
             self.tree.refresh(&self.store.snapshot());
@@ -989,6 +999,7 @@ impl PdsFs {
     }
 
     fn write_entry(&self, fh: FileHandle, offset: u64, data: &[u8]) -> Result<u32, Errno> {
+        self.apply_view_discards();
         let (rel, _mutation) = self.lock_handle_mutation(fh)?;
         let file = {
             let handles = self.lock_handles();
@@ -1043,6 +1054,7 @@ impl PdsFs {
     }
 
     fn release_entry(&self, fh: FileHandle) {
+        self.apply_view_discards();
         let is_write = self.lock_handles().write(fh).is_some();
         if is_write {
             // Serialize the final path capture + queue against a concurrent
@@ -1083,6 +1095,7 @@ impl PdsFs {
     }
 
     fn fsync_entry(&self, fh: FileHandle) {
+        self.apply_view_discards();
         let file = {
             let handles = self.lock_handles();
             handles

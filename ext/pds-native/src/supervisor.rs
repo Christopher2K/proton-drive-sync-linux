@@ -1711,7 +1711,10 @@ mod tests {
         assert!(next.generation > start.generation);
         let error = harness
             .core
-            .command(start.generation, WireCommand::Pause)
+            .command(
+                start.generation,
+                WireCommand::DeleteLocal("Docs/report.txt".to_owned()),
+            )
             .expect_err("stale command");
         assert_eq!(error.code(), "ERR_ENGINE_STALE_GENERATION");
     }

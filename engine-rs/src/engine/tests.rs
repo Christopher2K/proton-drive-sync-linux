@@ -158,6 +158,14 @@ impl Workflows for Host {
         Ok(())
     }
 
+    async fn retry_upload(&mut self, _rel: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    async fn delete_local(&mut self, _rel: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     async fn watcher_ready(&mut self) -> Result<(), EngineError> {
         self.record(Op::WatcherReady);
         self.watcher_ready_notified.notify_one();

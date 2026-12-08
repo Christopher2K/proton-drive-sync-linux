@@ -108,6 +108,16 @@ impl Engine {
         send(&sys, generation, WireCommand::SetCacheCap(cap))
     }
 
+    /// Retries one dirty upload by root-relative path.
+    pub fn retry_upload(generation: u64, path: String, sys: System) -> Result<(), JsError> {
+        send(&sys, generation, WireCommand::RetryUpload(path))
+    }
+
+    /// Deletes one dirty local file without touching its Drive copy.
+    pub fn delete_local(generation: u64, path: String, sys: System) -> Result<(), JsError> {
+        send(&sys, generation, WireCommand::DeleteLocal(path))
+    }
+
     /// Requests the sync-mode switch for `generation`.
     pub fn set_mode(generation: u64, mode: SyncMode, sys: System) -> Result<(), JsError> {
         send(&sys, generation, WireCommand::SetMode(mode))

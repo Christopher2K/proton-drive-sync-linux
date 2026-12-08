@@ -84,7 +84,11 @@ export const sampleSnapshot = (
     erroredNodes: "0",
     conflictedNodes: "1",
   },
-  inbox: { conflicts: [], errored: [] },
+  inbox: {
+    conflicts: [],
+    errored: [],
+    pending: ["Documents/report.txt", "Photos/large.zip"],
+  },
   lifecycle: {
     engineStarted: true,
     layoutMigrated: false,

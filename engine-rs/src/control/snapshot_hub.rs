@@ -210,6 +210,7 @@ impl SnapshotHub {
             UpdateKind::Inbox => {
                 self.snapshot.inbox.conflicts = bounded_strings(&update.conflicts);
                 self.snapshot.inbox.errored = bounded_errored(&update.errored);
+                self.snapshot.inbox.pending = bounded_strings(&update.pending);
             }
             UpdateKind::SignedOut => {
                 self.snapshot.auth = AuthSnapshot {
@@ -351,12 +352,16 @@ mod tests {
             state: "running".to_owned(),
             mode: MODE_PLACEHOLDERS.to_owned(),
             synced_nodes: 3,
+            dirty_nodes: 1,
             errored_nodes: 1,
             conflicted_nodes: 2,
             cache_cap: None,
             cache_used: 10_737_418_240,
             ..LegacyStatus::default()
         })));
+        let mut inbox = LegacyUpdate::inbox(Vec::new(), Vec::new());
+        inbox.pending = vec!["Docs/new.txt".to_owned()];
+        hub.apply_legacy(&inbox);
         assert_eq!(hub.seq(), 812);
         assert_snapshot_matches(&hub, "running-unlimited-cache");
     }

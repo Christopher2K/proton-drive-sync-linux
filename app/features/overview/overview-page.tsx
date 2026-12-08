@@ -13,6 +13,7 @@ import { pauseAction } from "@app/store/selectors";
 import type { AppState } from "@app/store/types";
 import { spacing } from "@app/styles/theme";
 import { computed, View } from "nsh";
+import { PendingUploadsCard } from "./pending-uploads-card";
 import { StatBox } from "./stat-box";
 import { overviewView } from "./view";
 
@@ -29,6 +30,12 @@ export type OverviewPageProps = {
 
   /** Navigates to the Conflicts page for conflicts and failed uploads. */
   onOpenAttention: () => void;
+
+  /** Retries one pending upload by root-relative path. */
+  onRetryUpload: (path: string) => void;
+
+  /** Deletes one pending local file by root-relative path. */
+  onDeleteLocal: (path: string) => void;
 
   /** Navigates to the full Activity page; the link is hidden when omitted. */
   onViewActivity?: () => void;
@@ -110,6 +117,14 @@ export const OverviewPage = (props: OverviewPageProps) => {
           </If>
         </View>
       </Card>
+
+      <If when={view().pending.length > 0}>
+        <PendingUploadsCard
+          paths={view().pending}
+          onRetry={props.onRetryUpload}
+          onDelete={props.onDeleteLocal}
+        />
+      </If>
 
       <If when={view().hasAttention}>
         <Card

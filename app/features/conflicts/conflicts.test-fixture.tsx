@@ -13,18 +13,20 @@ const scenario = signal<Scenario>("empty");
 const inboxFor = (): InboxState => {
   switch (scenario()) {
     case "empty":
-      return { conflicts: [], errored: [] };
+      return { conflicts: [], errored: [], pending: [] };
     case "both":
       return {
         conflicts: ["Reports/Q3.xlsx", "Notes/todo.md"],
         errored: [{ path: "Photos/big.png", error: "Quota exceeded" }],
+        pending: [],
       };
     case "conflicts":
-      return { conflicts: ["Reports/Q3.xlsx"], errored: [] };
+      return { conflicts: ["Reports/Q3.xlsx"], errored: [], pending: [] };
     case "errors":
       return {
         conflicts: [],
         errored: [{ path: "Photos/big.png", error: "" }],
+        pending: [],
       };
   }
 };

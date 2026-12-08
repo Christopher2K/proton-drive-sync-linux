@@ -168,6 +168,7 @@ test("snapshot replaces auth, status, inbox, lifecycle, and navigation", () => {
       error: null,
     },
     inbox: {
+      pending: [],
       conflicts: ["docs/report.txt"],
       errored: [{ path: "photo.jpg", error: "denied" }],
     },
@@ -262,21 +263,24 @@ test("activity is newest-first and capped at 500", () => {
   expect(state.activity).toEqual([]);
 });
 
-test("inbox updates replace both lists", () => {
+test("inbox updates replace every list", () => {
   let state = running();
   state = run(
     state,
     updateEvent(3, "Inbox", {
       conflicts: ["a.txt"],
       errored: [{ path: "b.txt", error: "denied" }],
+      pending: ["a.txt", "b.txt"],
     }),
   );
   expect(state.inbox.conflicts).toEqual(["a.txt"]);
   expect(state.inbox.errored.length).toBe(1);
+  expect(state.inbox.pending).toEqual(["a.txt", "b.txt"]);
 
   state = run(state, updateEvent(4, "Inbox", { conflicts: ["c.txt"] }));
   expect(state.inbox.conflicts).toEqual(["c.txt"]);
   expect(state.inbox.errored).toEqual([]);
+  expect(state.inbox.pending).toEqual([]);
 });
 
 test("sign-out transitions are explicit and reset the session", () => {

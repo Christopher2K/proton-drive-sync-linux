@@ -66,7 +66,7 @@
     },
     {
       "name": "running-unlimited-cache",
-      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"812\",\"phase\":\"running\",\"auth\":{\"state\":\"signed_in\",\"email\":\"a@b.c\",\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"running\",\"mode\":\"placeholders\",\"cache_cap\":null,\"cache_used\":\"10737418240\",\"synced_nodes\":\"3\",\"dirty_nodes\":\"0\",\"queued_tombstones\":\"0\",\"errored_nodes\":\"1\",\"conflicted_nodes\":\"2\",\"needs_sign_in\":false,\"sidecar_unavailable\":false},\"inbox\":{\"conflicts\":[],\"errored\":[]},\"lifecycle\":{\"engine_started\":true,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
+      "line": "{\"update\":\"Snapshot\",\"protocol\":1,\"instance\":\"fixture-instance\",\"seq\":\"812\",\"phase\":\"running\",\"auth\":{\"state\":\"signed_in\",\"email\":\"a@b.c\",\"login_url\":null,\"user_code\":null,\"error\":null},\"status\":{\"state\":\"running\",\"mode\":\"placeholders\",\"cache_cap\":null,\"cache_used\":\"10737418240\",\"synced_nodes\":\"3\",\"dirty_nodes\":\"1\",\"queued_tombstones\":\"0\",\"errored_nodes\":\"1\",\"conflicted_nodes\":\"2\",\"needs_sign_in\":false,\"sidecar_unavailable\":false},\"inbox\":{\"conflicts\":[],\"errored\":[],\"pending\":[\"Docs/new.txt\"]},\"lifecycle\":{\"engine_started\":true,\"layout_migrated\":false,\"mount_error\":null,\"fatal\":null}}",
       "expected": {
         "roundtrip": true,
         "expect": {
@@ -76,8 +76,8 @@
           "seq": "812",
           "phase": "running",
           "auth": {"state": "signed_in", "email": "a@b.c", "login_url": null, "user_code": null, "error": null},
-          "status": {"state": "running", "mode": "placeholders", "cache_cap": null, "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
-          "inbox": {"conflicts": [], "errored": []},
+          "status": {"state": "running", "mode": "placeholders", "cache_cap": null, "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "1", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": [], "pending": ["Docs/new.txt"]},
           "lifecycle": {"engine_started": true, "layout_migrated": false, "mount_error": null, "fatal": null}
         },
         "absent": []
@@ -89,8 +89,8 @@
           "seq": "812",
           "phase": "running",
           "auth": {"state": "signed_in", "email": "a@b.c"},
-          "status": {"state": "running", "mode": "placeholders", "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "0", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
-          "inbox": {"conflicts": [], "errored": []},
+          "status": {"state": "running", "mode": "placeholders", "cache_used": "10737418240", "synced_nodes": "3", "dirty_nodes": "1", "queued_tombstones": "0", "errored_nodes": "1", "conflicted_nodes": "2", "needs_sign_in": false, "sidecar_unavailable": false},
+          "inbox": {"conflicts": [], "errored": [], "pending": ["Docs/new.txt"]},
           "lifecycle": {"engine_started": true, "layout_migrated": false}
         },
         "absent": ["status.cache_cap", "auth.login_url", "auth.user_code", "auth.error", "lifecycle.mount_error", "lifecycle.fatal"]

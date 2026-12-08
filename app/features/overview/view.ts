@@ -55,6 +55,9 @@ export type OverviewView = {
   /** Whether the attention card should show. */
   hasAttention: boolean;
 
+  /** Dirty upload paths with per-item actions. */
+  pending: readonly string[];
+
   /** The newest activity rows, capped for the Overview card. */
   recent: readonly ActivityItem[];
 };
@@ -115,6 +118,7 @@ export const overviewView = (state: AppState): OverviewView => {
           ],
     attention: attentionView,
     hasAttention: attentionView.count > 0,
+    pending: state.inbox.pending,
     recent: recentActivity(state, 7),
   };
 };

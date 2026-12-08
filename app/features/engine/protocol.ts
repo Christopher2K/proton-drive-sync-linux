@@ -72,6 +72,7 @@ export const updatePayloadSchema = v.object({
   detail: v.optional(v.nullable(v.string())),
   conflicts: v.optional(v.nullable(v.array(v.string()))),
   errored: v.optional(v.nullable(v.array(erroredItemSchema))),
+  pending: v.optional(v.nullable(v.array(v.string()))),
 });
 
 /** A decoded legacy update forwarded by `pds-native`. */
@@ -107,13 +108,14 @@ export const snapshotStatusSchema = v.object({
 /** Status from a snapshot; counts and byte fields stay decimal strings. */
 export type SnapshotStatus = v.InferOutput<typeof snapshotStatusSchema>;
 
-/** Inbox from a snapshot; both lists are replace-only. */
+/** Inbox from a snapshot; every list is replace-only. */
 export const snapshotInboxSchema = v.object({
   conflicts: v.array(v.string()),
   errored: v.array(erroredItemSchema),
+  pending: v.optional(v.array(v.string()), []),
 });
 
-/** Inbox from a snapshot; both lists are replace-only. */
+/** Inbox from a snapshot; every list is replace-only. */
 export type SnapshotInbox = v.InferOutput<typeof snapshotInboxSchema>;
 
 /** Lifecycle notices from a snapshot. */

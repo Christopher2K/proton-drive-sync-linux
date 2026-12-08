@@ -128,7 +128,7 @@ impl ControlConfig {
 }
 
 /// A lifecycle command forwarded from a control client to the runtime actor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineCommand {
     /// Begins the browser fork-login flow.
     StartLogin,
@@ -140,6 +140,10 @@ pub enum EngineCommand {
     SignOut,
     /// Applies a live cache cap; `None` means unlimited.
     SetCacheCap(Option<u64>),
+    /// Retries one dirty upload by root-relative path.
+    RetryUpload(String),
+    /// Deletes one dirty local file by root-relative path.
+    DeleteLocal(String),
     /// Switches sync mode after the session restarts.
     SetMode(SyncMode),
     /// Intentional engine shutdown. The runtime must broadcast `Exited` and
@@ -641,6 +645,8 @@ fn engine_command(command: Command, client_id: u64) -> Option<EngineCommand> {
         Command::Resume => Some(EngineCommand::Resume),
         Command::SignOut => Some(EngineCommand::SignOut),
         Command::SetCacheCap { cap } => Some(EngineCommand::SetCacheCap(cap)),
+        Command::RetryUpload { path } => Some(EngineCommand::RetryUpload(path)),
+        Command::DeleteLocal { path } => Some(EngineCommand::DeleteLocal(path)),
         Command::SetMode { mode } => match SyncMode::parse(&mode) {
             Some(mode) => Some(EngineCommand::SetMode(mode)),
             None => {

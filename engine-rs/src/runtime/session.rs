@@ -256,6 +256,8 @@ fn command_name(command: &EngineCommand) -> &'static str {
         EngineCommand::Resume => "Resume",
         EngineCommand::SignOut => "SignOut",
         EngineCommand::SetCacheCap(_) => "SetCacheCap",
+        EngineCommand::RetryUpload(_) => "RetryUpload",
+        EngineCommand::DeleteLocal(_) => "DeleteLocal",
         EngineCommand::SetMode(_) => "SetMode",
         EngineCommand::Shutdown => "Shutdown",
     }
