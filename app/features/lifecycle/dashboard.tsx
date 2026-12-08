@@ -226,7 +226,7 @@ export const Dashboard = (props: { deps: DashboardDependencies }) => {
         backgroundColor: token("background"),
       }}
     >
-      <Sidebar />
+      <Sidebar version={props.deps.startup.version} />
       <View style={{ flex: 1, minWidth: 0, height: "100%" }}>
         <If when={activePage() === "overview"}>
           <OverviewPage
