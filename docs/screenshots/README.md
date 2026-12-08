@@ -9,6 +9,7 @@ uses the NSH images below; keep the filenames stable so those links don't break.
 |---|---|
 | `nsh-shell-login-runtime.png` | Sign-in screen (no Proton session). |
 | `nsh-shell-overview-runtime.png` | Overview: status, counters, attention items, recent activity. |
+| `nsh-shell-version-footer.png` | Overview with the aligned application version and platform footer. |
 
 ## Historical: MyGo rollback shell (removed in R8)
 

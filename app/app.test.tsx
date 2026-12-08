@@ -289,6 +289,7 @@ test("the dashboard renders the real product pages and native version", async ()
 
   await app.waitFor("id:nav-overview");
   expect(app.texts()).toContain("Your sync status at a glance");
+  expect(app.texts()).toContain("v0.6.4-test");
 
   await app.press("id:nav-activity");
   await app.waitFor("text:Recent uploads, downloads, and remote changes");

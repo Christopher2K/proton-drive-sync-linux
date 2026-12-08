@@ -57,8 +57,14 @@ const NavItem = (props: { id: PageId; label: string }) => {
   );
 };
 
+/** Sidebar properties. */
+type SidebarProps = {
+  /** Application version from the native crate metadata. */
+  version: string;
+};
+
 /** Product identity, page navigation, and the shared engine status. */
-export const Sidebar = () => {
+export const Sidebar = (props: SidebarProps) => {
   const status = () => select(badge);
 
   return (
@@ -96,21 +102,38 @@ export const Sidebar = () => {
 
       <View style={{ flex: 1 }} />
 
-      <View
-        style={{
-          gap: spacing.xs,
-          padding: spacing.sm,
-          borderWidth: 1,
-          borderStyle: "solid",
-          borderColor: token("border"),
-          borderRadius: radii[10],
-          backgroundColor: token("card"),
-        }}
-      >
-        <StatusDot label={status().text} tone={dotTone(status().tone)} />
-        <Typography variant="caption" tone="muted">
-          {select(accountLabel)}
-        </Typography>
+      <View style={{ gap: spacing.sm }}>
+        <View
+          style={{
+            gap: spacing.xs,
+            padding: spacing.sm,
+            borderWidth: 1,
+            borderStyle: "solid",
+            borderColor: token("border"),
+            borderRadius: radii[10],
+            backgroundColor: token("card"),
+          }}
+        >
+          <StatusDot label={status().text} tone={dotTone(status().tone)} />
+          <Typography variant="caption" tone="muted">
+            {select(accountLabel)}
+          </Typography>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: spacing.xs,
+          }}
+        >
+          <Typography testID="sidebar-version" variant="caption" tone="faint">
+            {`v${props.version}`}
+          </Typography>
+          <Typography variant="caption" tone="faint">
+            Linux
+          </Typography>
+        </View>
       </View>
     </View>
   );
