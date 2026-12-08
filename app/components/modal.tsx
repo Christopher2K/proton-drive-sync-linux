@@ -57,8 +57,17 @@ export const Modal = (props: ModalProps) => {
       ]}
       style={[
         {
+          // Layout-based centering keeps native pointer hit-testing aligned.
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          margin: "auto",
           width: modal.width ?? 460,
+          height: "fit-content",
           maxWidth: "92%",
+          maxHeight: "92%",
           gap: spacing.md,
           padding: modalPadding,
           borderWidth: 1,
