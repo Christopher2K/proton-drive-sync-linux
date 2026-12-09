@@ -69,7 +69,16 @@ test("modal shows its content, caller style, and closes", async () => {
   await app.waitFor("text:Modal title");
   expect(app.texts()).toContain("Modal body");
   expect(app.texts()).toContain("Modal description");
+  const root = app.layout("id:component-fixture");
+  const dialog = app.layout("id:modal");
+  if (!root || !dialog) throw new Error("modal layout is unavailable");
+  expect(
+    Math.abs(dialog.x + dialog.width / 2 - (root.x + root.width / 2)) < 0.01,
+  ).toBe(true);
+  expect(
+    Math.abs(dialog.y + dialog.height / 2 - (root.y + root.height / 2)) < 0.01,
+  ).toBe(true);
 
-  await app.press("id:close-modal");
+  await app.keyboard.press("escape");
   await app.waitFor("text:Modal title", { state: "gone" });
 });

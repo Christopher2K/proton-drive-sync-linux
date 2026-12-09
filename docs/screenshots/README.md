@@ -11,6 +11,15 @@ uses the NSH images below; keep the filenames stable so those links don't break.
 | `nsh-shell-overview-runtime.png` | Overview: status, counters, attention items, recent activity. |
 | `nsh-shell-version-footer.png` | Overview with the aligned application version and platform footer. |
 
+## Feature verification (NSH test host)
+
+| File | What it shows |
+|---|---|
+| `nsh-shell-pending-uploads-test.png` | Pending uploads with per-file Retry sync and Delete actions. |
+| `nsh-shell-pending-delete-test.png` | Confirmation for deleting a pending local file while keeping its Drive copy. |
+
+These two frames come from `app/app.test.tsx` under `nsh test --target linux`, using the fake native bridge and no real account or sync root.
+
 ## Historical: MyGo rollback shell (removed in R8)
 
 These are from the former MyGo shell, which R8 removed together with the Go

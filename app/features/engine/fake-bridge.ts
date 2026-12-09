@@ -15,6 +15,8 @@ export type FakeCommand = {
     | "resume"
     | "signOut"
     | "setCacheCap"
+    | "retryUpload"
+    | "deleteLocal"
     | "setMode";
 
   /** Generation passed to the command. */
@@ -137,6 +139,16 @@ export const createFakeEngineBridge = (
     setCacheCap: (generation, cap) => {
       calls.push("setCacheCap");
       commands.push({ name: "setCacheCap", generation, value: cap ?? null });
+    },
+
+    retryUpload: (generation, path) => {
+      calls.push("retryUpload");
+      commands.push({ name: "retryUpload", generation, value: path });
+    },
+
+    deleteLocal: (generation, path) => {
+      calls.push("deleteLocal");
+      commands.push({ name: "deleteLocal", generation, value: path });
     },
 
     setMode: (generation, value: SyncMode) => {

@@ -31,6 +31,12 @@ export type EngineBridge = {
   /** Applies a live cache cap; null means unlimited. */
   setCacheCap(generation: number, cap?: string | null): void;
 
+  /** Retries one dirty upload by root-relative path. */
+  retryUpload(generation: number, path: string): void;
+
+  /** Deletes one dirty local file without touching its Drive copy. */
+  deleteLocal(generation: number, path: string): void;
+
   /** Requests a sync-mode switch. */
   setMode(generation: number, mode: SyncMode): void;
 

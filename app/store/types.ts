@@ -174,6 +174,9 @@ export type InboxState = {
 
   /** Terminally-errored uploads. */
   errored: ErroredItem[];
+
+  /** Dirty upload paths, ordered by path. */
+  pending: string[];
 };
 
 /** User-visible preferences and the last known effective settings. */

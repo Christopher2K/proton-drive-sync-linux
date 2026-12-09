@@ -40,6 +40,8 @@ export const nativeEngine: EngineBridge = {
   resume: (generation) => Engine.resume(generation),
   signOut: (generation) => Engine.signOut(generation),
   setCacheCap: (generation, cap) => Engine.setCacheCap(generation, cap),
+  retryUpload: (generation, path) => Engine.retryUpload(generation, path),
+  deleteLocal: (generation, path) => Engine.deleteLocal(generation, path),
   setMode: (generation, mode) => Engine.setMode(generation, mode),
 
   on: (listener) =>

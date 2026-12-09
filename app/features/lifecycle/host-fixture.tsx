@@ -107,6 +107,12 @@ const createEngine = (options: Params) => {
         value: cap ?? null,
       });
     },
+    retryUpload: (generation, path) => {
+      record({ kind: "engine", call: "retryUpload", generation, value: path });
+    },
+    deleteLocal: (generation, path) => {
+      record({ kind: "engine", call: "deleteLocal", generation, value: path });
+    },
     setMode: (generation, mode) => {
       record({ kind: "engine", call: "setMode", generation, value: mode });
       if (options.rejectMode) throw new Error("engine refused the mode switch");

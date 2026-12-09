@@ -104,6 +104,16 @@ pub enum Command {
         /// `cap` and the indexed spelling all decode to `None`.
         cap: Option<u64>,
     },
+    /// Clears one dirty upload's errors and retries it.
+    RetryUpload {
+        /// Root-relative file path.
+        path: String,
+    },
+    /// Deletes one dirty local file without touching its Drive copy.
+    DeleteLocal {
+        /// Root-relative file path.
+        path: String,
+    },
     /// Requests a sync-mode switch. The raw spelling is retained; the control
     /// server validates it so invalid values are ignored rather than applied.
     SetMode {
@@ -132,6 +142,8 @@ impl Command {
             Self::Resume => "Resume",
             Self::SignOut => "SignOut",
             Self::SetCacheCap { .. } => "SetCacheCap",
+            Self::RetryUpload { .. } => "RetryUpload",
+            Self::DeleteLocal { .. } => "DeleteLocal",
             Self::SetMode { .. } => "SetMode",
             Self::Shutdown => "Shutdown",
             Self::Unknown { cmd } => cmd,
@@ -161,6 +173,14 @@ impl Command {
             _ => None,
         }
     }
+
+    /// The pending-item path, or `None` for other commands.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::RetryUpload { path } | Self::DeleteLocal { path } => Some(path),
+            _ => None,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Command {
@@ -177,6 +197,8 @@ impl<'de> Deserialize<'de> for Command {
             cap: Option<serde_json::Value>,
             #[serde(default)]
             mode: Option<String>,
+            #[serde(default)]
+            path: Option<String>,
             #[serde(default, rename = "0")]
             indexed: Option<serde_json::Value>,
         }
@@ -191,6 +213,12 @@ impl<'de> Deserialize<'de> for Command {
             "SignOut" => Self::SignOut,
             "SetCacheCap" => Self::SetCacheCap {
                 cap: decode_cache_cap(raw.cap, raw.indexed).map_err(de::Error::custom)?,
+            },
+            "RetryUpload" => Self::RetryUpload {
+                path: decode_path(raw.path, raw.indexed),
+            },
+            "DeleteLocal" => Self::DeleteLocal {
+                path: decode_path(raw.path, raw.indexed),
             },
             "SetMode" => Self::SetMode {
                 mode: decode_mode(raw.mode, raw.indexed),
@@ -225,13 +253,17 @@ fn decode_cache_cap(
 }
 
 fn decode_mode(mode: Option<String>, indexed: Option<serde_json::Value>) -> String {
+    decode_path(mode, indexed)
+}
+
+fn decode_path(path: Option<String>, indexed: Option<serde_json::Value>) -> String {
     let indexed = match indexed {
         Some(serde_json::Value::String(value)) => Some(value),
         _ => None,
     };
-    match mode {
+    match path {
         Some(value) if !value.is_empty() => value,
-        _ => indexed.or(mode).unwrap_or_default(),
+        _ => indexed.or(path).unwrap_or_default(),
     }
 }
 
@@ -407,6 +439,9 @@ pub struct LegacyUpdate {
     /// Terminally-errored uploads (`Inbox`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errored: Vec<ErroredItem>,
+    /// Dirty upload paths (`Inbox`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
 impl LegacyUpdate {
@@ -444,6 +479,7 @@ impl LegacyUpdate {
             detail: None,
             conflicts: Vec::new(),
             errored: Vec::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -723,6 +759,8 @@ mod tests {
         #[serde(default)]
         mode: Option<String>,
         #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
         cap_present: bool,
         #[serde(default)]
         cap: Option<u64>,
@@ -748,6 +786,12 @@ mod tests {
                     Some(mode) => assert_eq!(command.mode(), Some(mode), "{}: {line}", case.name),
                     None => assert_eq!(command.mode(), None, "{}: {line}", case.name),
                 }
+                assert_eq!(
+                    command.path(),
+                    case.path.as_deref(),
+                    "{}: {line}",
+                    case.name
+                );
                 if case.cap_present {
                     assert_eq!(command.cache_cap(), Some(case.cap), "{}: {line}", case.name);
                 } else {

@@ -268,6 +268,20 @@ pub enum Command {
         /// Reply channel; resolves after the resume hook ran.
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
+    /// Retries one dirty upload.
+    RetryUpload {
+        /// Root-relative file path.
+        rel: String,
+        /// Reply channel.
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    /// Deletes one dirty local file without touching Drive.
+    DeleteLocal {
+        /// Root-relative file path.
+        rel: String,
+        /// Reply channel.
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
     /// Stops the engine. The default runtime path uses [`Handle::shutdown`].
     Shutdown,
 }
@@ -394,6 +408,18 @@ pub trait Workflows: Send + 'static {
         &mut self,
         from: RunState,
     ) -> impl Future<Output = Result<(), EngineError>> + Send + '_;
+
+    /// Clears one dirty upload's blocks and makes it eligible immediately.
+    fn retry_upload<'a>(
+        &'a mut self,
+        rel: &'a str,
+    ) -> impl Future<Output = Result<(), EngineError>> + Send + 'a;
+
+    /// Deletes one dirty local file without touching its Drive copy.
+    fn delete_local<'a>(
+        &'a mut self,
+        rel: &'a str,
+    ) -> impl Future<Output = Result<(), EngineError>> + Send + 'a;
 
     /// Records watcher attachment and publishes the first snapshot if needed.
     fn watcher_ready(&mut self) -> impl Future<Output = Result<(), EngineError>> + Send + '_ {
@@ -618,6 +644,28 @@ impl Handle {
     pub async fn resume(&self) -> Result<(), EngineError> {
         let (reply, receiver) = oneshot::channel();
         self.submit(Command::Resume { reply }).await?;
+        await_reply(receiver, self.reply_timeout).await
+    }
+
+    /// Retries one dirty upload by root-relative path.
+    pub async fn retry_upload(&self, rel: impl Into<String>) -> Result<(), EngineError> {
+        let (reply, receiver) = oneshot::channel();
+        self.submit(Command::RetryUpload {
+            rel: rel.into(),
+            reply,
+        })
+        .await?;
+        await_reply(receiver, self.reply_timeout).await
+    }
+
+    /// Deletes one dirty local file without touching Drive.
+    pub async fn delete_local(&self, rel: impl Into<String>) -> Result<(), EngineError> {
+        let (reply, receiver) = oneshot::channel();
+        self.submit(Command::DeleteLocal {
+            rel: rel.into(),
+            reply,
+        })
+        .await?;
         await_reply(receiver, self.reply_timeout).await
     }
 
@@ -953,6 +1001,14 @@ impl<W: Workflows> Engine<W> {
                 let result = self.workflows.resume(from).await;
                 let _ = reply.send(result);
             }
+            Command::RetryUpload { rel, reply } => {
+                let result = self.workflows.retry_upload(&rel).await;
+                let _ = reply.send(result);
+            }
+            Command::DeleteLocal { rel, reply } => {
+                let result = self.workflows.delete_local(&rel).await;
+                let _ = reply.send(result);
+            }
             // Handled by the select loop so it can break immediately.
             Command::Shutdown => {}
         }
@@ -982,7 +1038,9 @@ impl<W: Workflows> Engine<W> {
                 | Command::Unpin { reply, .. }
                 | Command::SetCacheCap { reply, .. }
                 | Command::Pause { reply }
-                | Command::Resume { reply } => {
+                | Command::Resume { reply }
+                | Command::RetryUpload { reply, .. }
+                | Command::DeleteLocal { reply, .. } => {
                     let _ = reply.send(Err(error.clone()));
                 }
                 Command::Shutdown => {}

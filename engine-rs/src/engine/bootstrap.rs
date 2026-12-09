@@ -1594,6 +1594,14 @@ pub(crate) mod test_support {
             Ok(())
         }
 
+        async fn retry_upload(&mut self, _rel: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
+
+        async fn delete_local(&mut self, _rel: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
+
         async fn shutdown(&mut self) -> Result<(), EngineError> {
             Ok(())
         }

@@ -108,6 +108,9 @@ pub struct UpdatePayload {
     /// Terminally-errored uploads (`Inbox`).
     #[prop(skip_none)]
     pub errored: Option<Vec<ErroredItem>>,
+    /// Dirty upload paths (`Inbox`).
+    #[prop(skip_none)]
+    pub pending: Option<Vec<String>>,
 }
 
 /// Authority state from a `Snapshot`.
@@ -170,6 +173,8 @@ pub struct SnapshotInbox {
     pub conflicts: Vec<String>,
     /// Terminally-errored uploads.
     pub errored: Vec<ErroredItem>,
+    /// Dirty upload paths.
+    pub pending: Vec<String>,
 }
 
 /// Lifecycle notices from a `Snapshot`.
@@ -292,6 +297,8 @@ struct WireUpdate {
     conflicts: Option<Vec<String>>,
     #[serde(default)]
     errored: Option<Vec<ErroredItem>>,
+    #[serde(default)]
+    pending: Option<Vec<String>>,
 }
 
 impl From<WireUpdate> for UpdatePayload {
@@ -322,6 +329,7 @@ impl From<WireUpdate> for UpdatePayload {
             detail: wire.detail,
             conflicts: wire.conflicts,
             errored: wire.errored,
+            pending: wire.pending,
         }
     }
 }
@@ -397,6 +405,10 @@ pub(crate) enum WireCommand {
     SignOut,
     /// Applies a live cache cap; `None` means unlimited.
     SetCacheCap(Option<u64>),
+    /// Retries one dirty upload by root-relative path.
+    RetryUpload(String),
+    /// Deletes one dirty local file by root-relative path.
+    DeleteLocal(String),
     /// Requests a sync-mode switch.
     SetMode(SyncMode),
     /// Intentional engine shutdown.
@@ -413,6 +425,12 @@ impl WireCommand {
             WireCommand::Resume => serde_json::json!({"cmd": "Resume"}),
             WireCommand::SignOut => serde_json::json!({"cmd": "SignOut"}),
             WireCommand::SetCacheCap(cap) => serde_json::json!({"cmd": "SetCacheCap", "cap": cap}),
+            WireCommand::RetryUpload(path) => {
+                serde_json::json!({"cmd": "RetryUpload", "path": path})
+            }
+            WireCommand::DeleteLocal(path) => {
+                serde_json::json!({"cmd": "DeleteLocal", "path": path})
+            }
             WireCommand::SetMode(mode) => {
                 let mode = match mode {
                     SyncMode::Mirror => "mirror",
@@ -685,6 +703,8 @@ mod tests {
         #[serde(default)]
         mode: Option<String>,
         #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
         cap: Option<u64>,
     }
 
@@ -709,6 +729,12 @@ mod tests {
                 "SignOut" => WireCommand::SignOut,
                 "Shutdown" => WireCommand::Shutdown,
                 "SetCacheCap" => WireCommand::SetCacheCap(native.cap),
+                "RetryUpload" => {
+                    WireCommand::RetryUpload(native.path.clone().expect("RetryUpload fixture path"))
+                }
+                "DeleteLocal" => {
+                    WireCommand::DeleteLocal(native.path.clone().expect("DeleteLocal fixture path"))
+                }
                 "SetMode" => WireCommand::SetMode(match native.mode.as_deref() {
                     Some("mirror") => SyncMode::Mirror,
                     Some("placeholders") => SyncMode::Placeholders,
@@ -775,6 +801,7 @@ mod tests {
         detail: Option<String>,
         conflicts: Option<Vec<String>>,
         errored: Option<Vec<ErroredItem>>,
+        pending: Option<Vec<String>>,
     }
 
     fn assert_update_absent(update: &UpdatePayload, key: &str) -> bool {
@@ -803,6 +830,7 @@ mod tests {
             "detail" => update.detail.is_none(),
             "conflicts" => update.conflicts.is_none(),
             "errored" => update.errored.is_none(),
+            "pending" => update.pending.is_none(),
             other => panic!("unsupported update fixture field {other}"),
         }
     }
@@ -965,6 +993,9 @@ mod tests {
                     assert_eq!(got.error, want.error, "{}", case.name);
                 }
             }
+            if let Some(value) = &want.pending {
+                assert_eq!(update.pending.as_ref(), Some(value), "{}", case.name);
+            }
 
             for key in &case.pds_native.absent {
                 assert!(
@@ -1040,6 +1071,7 @@ mod tests {
     struct NativeInbox {
         conflicts: Option<Vec<String>>,
         errored: Option<Vec<NativeErrored>>,
+        pending: Option<Vec<String>>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -1186,6 +1218,9 @@ mod tests {
                         assert_eq!(got.path, want.path, "{}", case.name);
                         assert_eq!(got.error, want.error, "{}", case.name);
                     }
+                }
+                if let Some(value) = &inbox.pending {
+                    assert_eq!(&snapshot.inbox.pending, value, "{}", case.name);
                 }
             }
             if let Some(lifecycle) = &want.lifecycle {

@@ -41,7 +41,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use crate::{
     domain::{
         clock::{Clock, SystemClock},
-        path::to_abs,
+        path::{is_internal_path, to_abs},
     },
     layout::SyncMode,
     runtime::{InboxProjection, ProjectionSource, StatusProjection},
@@ -2107,6 +2107,21 @@ impl MirrorWorkflows {
             .record(kind, event.activity_path(), event.activity_detail());
     }
 
+    /// Whether `rel` names a dirty regular file that pending-item actions may touch.
+    fn dirty_file(&self, rel: &str) -> Result<bool, EngineError> {
+        if rel.is_empty()
+            || rel.starts_with('/')
+            || is_internal_path(rel)
+            || rel
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Ok(false);
+        }
+        let row = self.db.node_by_path(rel).map_err(local_error)?;
+        Ok(row.is_some_and(|row| row.is_file() && row.sync_state == SyncState::Dirty))
+    }
+
     fn refresh_projection(&self) {
         let state = self.run_state.as_str().to_owned();
         let mode = self.local.mode().as_meta_value().to_owned();
@@ -2145,12 +2160,24 @@ impl MirrorWorkflows {
             .into_iter()
             .map(|item| ErroredItem::new(item.local_path, item.error))
             .collect();
+        let pending = self
+            .db
+            .nodes_with_state(SyncState::Dirty)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|row| row.is_file())
+            .map(|row| row.local_path)
+            .take(crate::wire::MAX_INBOX_ITEMS)
+            .collect();
         *self
             .projection
             .inbox
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            InboxProjection { conflicts, errored };
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = InboxProjection {
+            conflicts,
+            errored,
+            pending,
+        };
     }
 
     fn build_status(&self, context: EngineContext) -> Status {
@@ -2437,6 +2464,54 @@ impl Workflows for MirrorWorkflows {
             }
         }
         self.event_retry_at = None;
+        self.pump().await
+    }
+
+    async fn retry_upload(&mut self, rel: &str) -> Result<(), EngineError> {
+        if self.transfer_active() || !self.dirty_file(rel)? {
+            return Ok(());
+        }
+        self.local.clear_upload_blocks(rel).map_err(local_error)?;
+        self.local.clear_retry(rel);
+        if self.placeholder.is_some() {
+            // Re-run write-through preparation as well as the normal upload
+            // pump, clearing any Store-level backoff for this path.
+            self.store.record_write(rel);
+        }
+        log_line(&format!("{rel}: manual upload retry requested"));
+        self.pump().await
+    }
+
+    async fn delete_local(&mut self, rel: &str) -> Result<(), EngineError> {
+        if self.transfer_active() || !self.dirty_file(rel)? {
+            return Ok(());
+        }
+        let abs = self.local.content_path(rel);
+        match std::fs::remove_file(&abs) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(EngineError::Workflow(format!(
+                    "delete local file {}: {error}",
+                    abs.display()
+                )));
+            }
+        }
+
+        if let Some(placeholder) = self.placeholder.as_ref() {
+            // The DB snapshot alone cannot remove an in-memory overlay or
+            // invalidate an open write handle. Queue the VFS-side cleanup;
+            // release/fsync drains it before it can re-queue this upload.
+            placeholder.store().discard_from_view(rel);
+            handle_local_delete(&mut self.local, placeholder, rel)?;
+        } else {
+            // Dirty rows are always local-only deletes: no tombstone and no
+            // Drive trash, including rows that already have a remote UID.
+            self.local.local_delete(rel).await.map_err(local_error)?;
+        }
+        self.local.clear_retry(rel);
+        self.publish();
+        log_line(&format!("{rel}: pending local file deleted"));
         self.pump().await
     }
 
@@ -2854,6 +2929,98 @@ mod tests {
                 .status()
                 .is_some_and(|status| status.synced_nodes >= 1)
         );
+    }
+
+    #[tokio::test]
+    async fn manual_retry_clears_a_pending_error_and_uploads_through_the_actor() {
+        let mut rig = Rig::new().await;
+        rig.workflows.local.pause();
+        std::fs::write(rig.root.join("retry.tmp"), b"retry me").unwrap();
+        rig.batch_without_drain("retry.tmp", EventOp::Create).await;
+        rig.db
+            .mark_upload_errored("retry.tmp", "previous attempt failed")
+            .unwrap();
+        assert_eq!(rig.projection.inbox().pending, vec!["retry.tmp".to_owned()]);
+
+        rig.workflows.local.resume();
+        rig.workflows
+            .retry_upload("retry.tmp")
+            .await
+            .expect("manual retry");
+        rig.drain().await;
+
+        let row = rig.db.node_by_path("retry.tmp").unwrap().expect("row");
+        assert_eq!(row.sync_state, SyncState::Synced);
+        assert_eq!(rig.db.upload_error("retry.tmp").unwrap(), None);
+        assert_eq!(
+            rig.mock.file_content(&row.node_uid).unwrap(),
+            b"retry me".as_slice()
+        );
+        assert!(rig.projection.inbox().pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_local_removes_a_dirty_revision_without_trashing_drive() {
+        let mut rig = Rig::new().await;
+        let remote_before = rig.mock.file_content("node-hello").unwrap();
+        rig.workflows.local.pause();
+        std::fs::write(rig.root.join("hello.txt"), b"local revision").unwrap();
+        rig.batch_without_drain("hello.txt", EventOp::Write).await;
+        let row = rig
+            .db
+            .node_by_path("hello.txt")
+            .unwrap()
+            .expect("dirty row");
+        assert_eq!(row.sync_state, SyncState::Dirty);
+        assert_eq!(row.node_uid, "node-hello");
+
+        rig.workflows
+            .delete_local("../hello.txt")
+            .await
+            .expect("unsafe path ignored");
+        assert!(rig.db.node_by_path("hello.txt").unwrap().is_some());
+        rig.workflows
+            .delete_local("hello.txt")
+            .await
+            .expect("delete local pending file");
+
+        assert!(!rig.root.join("hello.txt").exists());
+        assert!(rig.db.node_by_path("hello.txt").unwrap().is_none());
+        assert!(rig.db.tombstones().unwrap().is_empty());
+        assert!(rig.mock.trashed_uids().is_empty());
+        assert_eq!(rig.mock.file_content("node-hello").unwrap(), remote_before);
+        assert!(rig.projection.inbox().pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn placeholder_delete_cleans_a_stale_pending_row_and_view_state() {
+        let mut rig = Rig::new_placeholder().await;
+        rig.workflows.local.pause();
+        let abs = rig.workflows.local.content_path("stale.tmp");
+        std::fs::write(&abs, b"stale temporary file").unwrap();
+        rig.store.record_write("stale.tmp");
+        rig.workflows.pump().await.expect("prepare pending write");
+        let row = rig
+            .db
+            .node_by_path("stale.tmp")
+            .unwrap()
+            .expect("dirty row");
+        assert_eq!(row.sync_state, SyncState::Dirty);
+        assert!(row.node_uid.starts_with("pending:"));
+
+        // Reproduce the stuck shape: the snapshot row survives but its backing
+        // payload is gone, so a normal upload cannot start.
+        std::fs::remove_file(&abs).unwrap();
+        rig.workflows
+            .delete_local("stale.tmp")
+            .await
+            .expect("delete stale placeholder row");
+
+        assert!(rig.db.node_by_path("stale.tmp").unwrap().is_none());
+        assert!(rig.db.tombstones().unwrap().is_empty());
+        assert!(rig.mock.trashed_uids().is_empty());
+        assert_eq!(rig.store.take_view_discards(), vec!["stale.tmp"]);
+        assert!(rig.projection.inbox().pending.is_empty());
     }
 
     #[tokio::test]

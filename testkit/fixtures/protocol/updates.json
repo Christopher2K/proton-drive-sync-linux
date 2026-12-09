@@ -173,15 +173,15 @@
     },
     {
       "name": "Inbox/populated",
-      "line": "{\"update\":\"Inbox\",\"instance\":\"fixture-instance\",\"seq\":\"13\",\"conflicts\":[\"Docs/conflict.txt\"],\"errored\":[{\"path\":\"Docs/bad.txt\",\"error\":\"upload failed\"}]}",
+      "line": "{\"update\":\"Inbox\",\"instance\":\"fixture-instance\",\"seq\":\"13\",\"conflicts\":[\"Docs/conflict.txt\"],\"errored\":[{\"path\":\"Docs/bad.txt\",\"error\":\"upload failed\"}],\"pending\":[\"Docs/new.txt\"]}",
       "update": "Inbox",
       "expected": {
         "roundtrip": true,
-        "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "13", "conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}]},
+        "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "13", "conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}], "pending": ["Docs/new.txt"]},
         "absent": ["email", "error", "state", "cache_cap"]
       },
       "pds_native": {
-        "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "13", "conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}]},
+        "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "13", "conflicts": ["Docs/conflict.txt"], "errored": [{"path": "Docs/bad.txt", "error": "upload failed"}], "pending": ["Docs/new.txt"]},
         "absent": ["email", "error", "state", "cache_cap"]
       }
     },
@@ -192,11 +192,11 @@
       "expected": {
         "roundtrip": true,
         "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "14"},
-        "absent": ["conflicts", "errored", "email", "error", "state", "cache_cap"]
+        "absent": ["conflicts", "errored", "pending", "email", "error", "state", "cache_cap"]
       },
       "pds_native": {
         "expect": {"update": "Inbox", "instance": "fixture-instance", "seq": "14"},
-        "absent": ["conflicts", "errored", "email", "error", "state", "cache_cap"]
+        "absent": ["conflicts", "errored", "pending", "email", "error", "state", "cache_cap"]
       }
     },
     {

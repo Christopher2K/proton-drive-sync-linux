@@ -987,6 +987,28 @@ fn unlink_while_open_discards_that_handles_writes() {
 }
 
 #[test]
+fn engine_discard_removes_overlay_and_prevents_open_handle_requeue() {
+    let fixture = fixture(Vec::new());
+    let (fh, _, _) = fixture
+        .fs
+        .create_node(ROOT_INO, OsStr::new("new.txt"), 0o644, 0, true)
+        .unwrap();
+    let fh = fh.unwrap();
+    fixture.store.discard_from_view("new.txt");
+
+    assert_eq!(
+        fixture
+            .fs
+            .lookup_entry(ROOT_INO, OsStr::new("new.txt"))
+            .unwrap_err(),
+        Errno::ENOENT
+    );
+    fixture.fs.write_entry(fh, 0, b"local bytes").unwrap();
+    fixture.fs.release_entry(fh);
+    assert_eq!(fixture.store.pending_counts().writes, 0);
+}
+
+#[test]
 fn read_handle_keeps_serving_after_unlink() {
     let fixture = fixture(vec![vfile("a.txt", 3, true)]);
     hydrate(&fixture, "a.txt", b"abc");

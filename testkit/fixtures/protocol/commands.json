@@ -59,6 +59,30 @@
       "pds_native": {"variant": "SignOut"}
     },
     {
+      "name": "RetryUpload",
+      "canonical_line": "{\"cmd\":\"RetryUpload\",\"path\":\"Docs/report.txt\"}",
+      "accepted_lines": ["{\"path\":\"Docs/report.txt\",\"cmd\":\"RetryUpload\"}", "{\"cmd\":\"RetryUpload\",\"0\":\"Docs/report.txt\"}"],
+      "cmd": "RetryUpload",
+      "protocol": 0,
+      "mode": null,
+      "path": "Docs/report.txt",
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "RetryUpload", "path": "Docs/report.txt"}
+    },
+    {
+      "name": "DeleteLocal",
+      "canonical_line": "{\"cmd\":\"DeleteLocal\",\"path\":\"Docs/report.txt\"}",
+      "accepted_lines": ["{\"cmd\":\"DeleteLocal\",\"0\":\"Docs/report.txt\"}"],
+      "cmd": "DeleteLocal",
+      "protocol": 0,
+      "mode": null,
+      "path": "Docs/report.txt",
+      "cap_present": false,
+      "cap": null,
+      "pds_native": {"variant": "DeleteLocal", "path": "Docs/report.txt"}
+    },
+    {
       "name": "Shutdown",
       "canonical_line": "{\"cmd\":\"Shutdown\"}",
       "accepted_lines": [],

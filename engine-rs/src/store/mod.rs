@@ -52,7 +52,7 @@ pub use queue::{MetadataChange, PendingCounts, RENAME_MAX_CONFLICT_RETRIES, Rena
 pub use snapshot::RootSnapshot;
 pub use snapshot::VNode;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 #[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -82,6 +82,8 @@ struct Inner {
     /// Outlives the delete queue so the VFS's rmdir emptiness check can
     /// ignore them.
     deleted: HashSet<String>,
+    /// Engine-deleted paths whose VFS overlay/write handles still need disposal.
+    view_discards: VecDeque<String>,
     hydration: HydrationState,
     queues: WorkQueues,
     handles: HandleState,
@@ -94,6 +96,7 @@ impl Inner {
             snapshot: RootSnapshot::new(),
             next_generation: 0,
             deleted: HashSet::new(),
+            view_discards: VecDeque::new(),
             hydration: HydrationState::new(),
             queues: WorkQueues::new(),
             handles: HandleState::new(),
@@ -142,6 +145,22 @@ impl Store {
     /// Current snapshot generation (cheap; no map clone).
     pub fn generation(&self) -> u64 {
         lock_mutex(&self.mu).snapshot.generation
+    }
+
+    /// Asks the VFS to discard overlay state and open-write uploads for `rel`.
+    ///
+    /// Engine-originated deletes cannot call back into FUSE synchronously. The
+    /// filesystem drains this queue before serving or finishing writes.
+    pub fn discard_from_view(&self, rel: &str) {
+        let mut inner = lock_mutex(&self.mu);
+        if !inner.view_discards.iter().any(|queued| queued == rel) {
+            inner.view_discards.push_back(rel.to_owned());
+        }
+    }
+
+    /// Takes all pending VFS overlay/write-handle discards.
+    pub fn take_view_discards(&self) -> Vec<String> {
+        lock_mutex(&self.mu).view_discards.drain(..).collect()
     }
 
     /// Drops a path from every queue (row deleted, or hydration failed).

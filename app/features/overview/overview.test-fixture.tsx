@@ -86,6 +86,7 @@ const attentionState = () =>
     {
       conflicts: ["Reports/Q3.xlsx", "Notes/todo.md"],
       errored: [{ path: "Photos/big.png", error: "Quota exceeded" }],
+      pending: [],
     },
   );
 
@@ -136,6 +137,8 @@ function OverviewFixture() {
             onPause={() => record("pause")}
             onOpenFolder={() => record("open-folder")}
             onOpenAttention={() => record("attention")}
+            onRetryUpload={(path) => record(`retry:${path}`)}
+            onDeleteLocal={(path) => record(`delete:${path}`)}
             onViewActivity={() => record("view-activity")}
           />
         </If>
@@ -146,6 +149,8 @@ function OverviewFixture() {
             onPause={() => record("pause")}
             onOpenFolder={() => record("open-folder")}
             onOpenAttention={() => record("attention")}
+            onRetryUpload={(path) => record(`retry:${path}`)}
+            onDeleteLocal={(path) => record(`delete:${path}`)}
           />
         </If>
 
@@ -155,6 +160,8 @@ function OverviewFixture() {
             onPause={() => record("pause")}
             onOpenFolder={() => record("open-folder")}
             onOpenAttention={() => record("attention")}
+            onRetryUpload={(path) => record(`retry:${path}`)}
+            onDeleteLocal={(path) => record(`delete:${path}`)}
           />
         </If>
 
@@ -164,6 +171,8 @@ function OverviewFixture() {
             onPause={() => record("pause")}
             onOpenFolder={() => record("open-folder")}
             onOpenAttention={() => record("attention")}
+            onRetryUpload={(path) => record(`retry:${path}`)}
+            onDeleteLocal={(path) => record(`delete:${path}`)}
           />
         </If>
 
@@ -173,6 +182,8 @@ function OverviewFixture() {
             onPause={() => record("pause")}
             onOpenFolder={() => record("open-folder")}
             onOpenAttention={() => record("attention")}
+            onRetryUpload={(path) => record(`retry:${path}`)}
+            onDeleteLocal={(path) => record(`delete:${path}`)}
           />
         </If>
       </View>

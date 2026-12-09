@@ -124,7 +124,7 @@ const stateFor = (scenario: Scenario): AppState => {
       engineStarted: !unknown,
     },
     activity: [],
-    inbox: { conflicts: [], errored: [] },
+    inbox: { conflicts: [], errored: [], pending: [] },
     preferences: {
       root: ROOT,
       effectiveMode: unknown ? null : mode,

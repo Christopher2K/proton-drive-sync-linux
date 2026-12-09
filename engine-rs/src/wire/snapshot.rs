@@ -108,7 +108,7 @@ impl Default for StatusSnapshot {
     }
 }
 
-/// Replace-only conflicts/errored-upload section.
+/// Replace-only conflicts, errors, and pending-upload section.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InboxSnapshot {
@@ -116,6 +116,9 @@ pub struct InboxSnapshot {
     pub conflicts: Vec<String>,
     /// Terminally-errored uploads.
     pub errored: Vec<ErroredItem>,
+    /// Dirty upload paths, ordered by path.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
 /// One-shot lifecycle notices a late client would otherwise miss.

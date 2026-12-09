@@ -164,6 +164,7 @@ test("attention summarizes conflicts and failed uploads", () => {
   const state: AppState = {
     ...base,
     inbox: {
+      pending: [],
       conflicts: ["a", "b"],
       errored: [{ path: "c", error: "denied" }],
     },

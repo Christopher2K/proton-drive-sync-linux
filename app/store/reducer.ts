@@ -128,7 +128,8 @@ const sameInbox = (a: InboxState, b: InboxState) =>
       (item, index) =>
         item.path === b.errored[index]?.path &&
         item.error === b.errored[index]?.error,
-    ));
+    ) &&
+    sameStringArray(a.pending, b.pending));
 
 const samePreferences = (a: PreferencesState, b: PreferencesState) =>
   a === b ||
@@ -684,9 +685,11 @@ const reduceActivity = (
 };
 
 const clearInbox = (inbox: InboxState): InboxState =>
-  inbox.conflicts.length === 0 && inbox.errored.length === 0
+  inbox.conflicts.length === 0 &&
+  inbox.errored.length === 0 &&
+  inbox.pending.length === 0
     ? inbox
-    : { conflicts: [], errored: [] };
+    : { conflicts: [], errored: [], pending: [] };
 
 const reduceInbox = (
   inbox: InboxState,
@@ -698,6 +701,7 @@ const reduceInbox = (
     const next: InboxState = {
       conflicts: [...event.snapshot.inbox.conflicts],
       errored: [...event.snapshot.inbox.errored],
+      pending: [...event.snapshot.inbox.pending],
     };
     return sameInbox(inbox, next) ? inbox : next;
   }
@@ -715,6 +719,7 @@ const reduceInbox = (
       const next: InboxState = {
         conflicts: [...(event.update.conflicts ?? [])],
         errored: [...(event.update.errored ?? [])],
+        pending: [...(event.update.pending ?? [])],
       };
       return sameInbox(inbox, next) ? inbox : next;
     }

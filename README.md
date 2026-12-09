@@ -57,6 +57,10 @@ downloads until you use it.
 *Mirror everything*. Switching moves existing content (no re-download) and never
 deletes from Drive.
 
+### Pending-file recovery
+
+The Overview lists pending uploads by path. Retry one file without resuming everything else, or confirm a local-only delete; any copy already in Drive is kept.
+
 ### Two-way sync with conservative deletes
 
 - Upload on new/changed files.

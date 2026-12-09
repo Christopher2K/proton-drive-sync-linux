@@ -234,6 +234,12 @@ export const Dashboard = (props: { deps: DashboardDependencies }) => {
             onPause={actions.togglePause}
             onOpenFolder={actions.openFolder}
             onOpenAttention={() => navigate("conflicts")}
+            onRetryUpload={(path) =>
+              props.deps.engine.retryUpload(getState().engine.generation, path)
+            }
+            onDeleteLocal={(path) =>
+              props.deps.engine.deleteLocal(getState().engine.generation, path)
+            }
             onViewActivity={() => navigate("activity")}
           />
         </If>
